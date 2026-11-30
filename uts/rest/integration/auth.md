@@ -268,10 +268,17 @@ callback_count = 0
 auth_callback = FUNCTION(params):
   callback_count = callback_count + 1
   IF callback_count == 1:
-    # First call: return an already-expired JWT (expired 5 seconds ago)
+    # First call: return an already-expired JWT (expired 5 seconds ago).
+    # `iat` must be backdated past `exp`: Ably reads a JWT's lifetime as
+    # `exp - iat` and rejects a negative one with 400 / 40003
+    # "Invalid value for ttl" before it considers whether the token has
+    # expired. That is not a token error, so it does not trigger renewal.
+    # With `iat` an hour before now, the server answers 401 / 40142
+    # "Token expired", which is in the 40140-40149 range.
     RETURN generate_jwt(
       key_name: extract_key_name(api_key),
       key_secret: extract_key_secret(api_key),
+      issued_at: now() - 1_hour,
       expires_at: now() - 5_seconds
     )
   ELSE:
