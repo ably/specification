@@ -1,6 +1,6 @@
 # Auth Integration Tests
 
-Spec points: `RSA4`, `RSA8`
+Spec points: `RSA4`, `RSA8`, `RSC10`
 
 ## Test Type
 Integration test against Ably sandbox
