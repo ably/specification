@@ -419,10 +419,15 @@ CLOSE_CLIENT(client)
 
 | Spec | Requirement |
 |------|-------------|
-| RTL2i | ChannelStateChange may expose hasBacklog property |
+| RTL2i | ChannelStateChange may optionally expose hasBacklog property; if it does, it is true if and only if the ATTACHED message contains the HAS_BACKLOG flag |
 | TH6 | hasBacklog indicates whether channel should expect backlog from resume/rewind |
 
 Tests that hasBacklog is set when ATTACHED message contains HAS_BACKLOG flag.
+
+> **Applies only to SDKs that expose `hasBacklog`.** RTL2i and TH6 make the attribute optional
+> ("may optionally expose", "may contain"). An SDK that does not expose it skips this test as not
+> applicable. `has-backlog-flag-false-1` needs no such condition: its assertion accepts a missing
+> attribute.
 
 ### Setup
 ```pseudo
