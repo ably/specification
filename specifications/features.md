@@ -2392,7 +2392,7 @@ Each type, method, and attribute is labelled with the name of one or more clause
       previous: ChannelState // TH2, RTL2a, RTL2b
       reason: ErrorInfo? // TH3
       resumed: Boolean // RTL2f, TH4
-      hasBacklog: Boolean // RTL2i, TH6
+      hasBacklog?: Boolean // RTL2i, TH6
 
     class ChannelOptions: // TB*
       +withCipherKey(key: Binary | String)? -> ChannelOptions // TB3

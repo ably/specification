@@ -249,11 +249,11 @@ map.startSync()
 map.put(PresenceMessage(action: PRESENT, clientId: "alice", connectionId: "c1", id: "c1:1:0", timestamp: 200))
 
 # Before first sync ends, a NEW sync starts (new sequence identifier)
-# This discards the previous sync — bob is no longer marked as residual from the first sync
+# This discards the previous sync, including the record that alice was seen in it:
+# both alice and bob are residual again
 map.startSync()
 
-# In the new sync, both alice and bob appear
-map.put(PresenceMessage(action: PRESENT, clientId: "alice", connectionId: "c1", id: "c1:2:0", timestamp: 300))
+# In the new sync, only bob appears. Alice, seen only in the discarded sync, does not
 map.put(PresenceMessage(action: PRESENT, clientId: "bob", connectionId: "c2", id: "c2:1:0", timestamp: 300))
 
 leave_events = map.endSync()
@@ -261,11 +261,15 @@ leave_events = map.endSync()
 
 ### Assertions
 ```pseudo
-# No stale members — both were seen in the new sync
-ASSERT leave_events.length == 0
+# Alice was not seen in the new sync, so she is stale. An SDK that carries the first
+# sync over instead of discarding it remembers seeing alice, emits no LEAVE and keeps
+# both members, so these assertions tell the two apart
+ASSERT leave_events.length == 1
+ASSERT leave_events[0].clientId == "alice"
+ASSERT leave_events[0].action == LEAVE
 
-ASSERT map.values().length == 2
-ASSERT map.get("c1:alice") IS NOT null
+ASSERT map.values().length == 1
+ASSERT map.get("c1:alice") IS null
 ASSERT map.get("c2:bob") IS NOT null
 ```
 
