@@ -12,8 +12,8 @@ See `uts/rest/unit/rest_client.md` for the full Mock HTTP Infrastructure specifi
 ## Purpose
 
 These tests verify that the library correctly handles token expiry and triggers renewal when:
-1. A token is known to be expired before a request
-2. A request is rejected by the server due to token expiry
+1. A request is rejected by the server with a token error (RSA4b)
+2. Optionally, a token is known to be expired before a request because the client has persisted a server-time offset (RSA4b1)
 
 ---
 
@@ -217,13 +217,14 @@ AWAIT client.channels.get("test").history()
 # Callback was called twice (initial + renewal after 401)
 ASSERT callback_count == 2
 
-# Exactly one history request succeeds, using the renewed token
+# Without a server-time offset the expired token is sent once and
+# rejected, then the request is retried once with the renewed token
 requests_to_history = captured_requests.filter(
   r => r.path == "/channels/test/messages"
 )
-ASSERT requests_to_history.any(
-  r => r.headers["Authorization"] == "Bearer fresh-token"
-)
+ASSERT requests_to_history.length == 2
+ASSERT requests_to_history[0].headers["Authorization"] == "Bearer expired-token"
+ASSERT requests_to_history[1].headers["Authorization"] == "Bearer fresh-token"
 ```
 
 ---
