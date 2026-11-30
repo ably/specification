@@ -425,9 +425,8 @@ CLOSE_CLIENT(client)
 Tests that hasBacklog is set when ATTACHED message contains HAS_BACKLOG flag.
 
 > **Applies only to SDKs that expose `hasBacklog`.** RTL2i and TH6 make the attribute optional
-> ("may optionally expose", "may contain"). An SDK that does not expose it skips this test as not
-> applicable. `has-backlog-flag-false-1` needs no such condition: its assertion accepts a missing
-> attribute.
+> ("may optionally expose", "may contain"). An SDK that does not expose it skips this test, and
+> `has-backlog-flag-false-1`, as not applicable.
 
 ### Setup
 ```pseudo
@@ -478,6 +477,9 @@ CLOSE_CLIENT(client)
 **Spec requirement:** hasBacklog should only be true when ATTACHED message contains HAS_BACKLOG flag.
 
 Tests that hasBacklog is false when the flag is not present.
+
+> **Applies only to SDKs that expose `hasBacklog`.** As for `has-backlog-flag-true-0`: an SDK
+> that does not expose the attribute skips this test as not applicable.
 
 ### Setup
 ```pseudo
