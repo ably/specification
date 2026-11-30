@@ -45,7 +45,8 @@ Tests that a Realtime client can successfully connect to Ably via WebSocket.
 ```pseudo
 client = Realtime(options: ClientOptions(
   key: api_key,
-  endpoint: "nonprod:sandbox"
+  endpoint: "nonprod:sandbox",
+  autoConnect: false  # Don't connect automatically
 ))
 ```
 

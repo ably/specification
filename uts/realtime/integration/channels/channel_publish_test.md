@@ -1,6 +1,6 @@
 # Realtime Channel Publish Integration Tests
 
-Spec points: `RTL6`, `RTL6f`, `RSL4`, `RSL6`, `RSL6a2`
+Spec points: `RTL6`, `RTL6f`, `RSL4`, `RSL6`, `RSL6a2`, `RTN7a`
 
 ## Test Type
 Integration test against Ably sandbox
@@ -17,7 +17,8 @@ is set to `"json"` or `"msgpack"` for the current run. Client options should set
 End-to-end verification that messages published on one realtime connection are
 received by a subscriber on a different connection with data integrity preserved.
 Covers string, JSON object, and binary payloads to exercise the full encoding
-pipeline (RSL4/RSL6), and verifies message metadata (RTL6f).
+pipeline (RSL4/RSL6), and verifies message metadata (RTL6f). Also verifies that
+a publish the server refuses fails with the error from the server's NACK (RTN7a).
 
 ## Sandbox Setup
 
@@ -29,6 +30,9 @@ BEFORE ALL TESTS:
   app_config = parse_json(response.body)
   api_key = app_config.keys[0].key_str
   app_id = app_config.app_id
+
+  # Key at index 3 has subscribe-only capability: {"*":["subscribe"]}
+  subscribe_only_key = app_config.keys[3].key_str
 
 AFTER ALL TESTS:
   DELETE https://sandbox.realtime.ably-nonprod.net/apps/{app_id}
@@ -375,4 +379,62 @@ ASSERT received[0].extras["push"]["notification"]["title"] == "Testing"
 
 CLOSE_CLIENT(publisher)
 CLOSE_CLIENT(subscriber)
+```
+
+---
+
+## RTN7a - Publish without capability is refused with a NACK
+
+**Test ID**: `realtime/integration/RTN7a/publish-without-capability-nacked-0`
+
+| Spec | Requirement |
+|------|-------------|
+| RTN7a | A MESSAGE sent to Ably expects an ACK or NACK; a NACK reports that the message failed |
+
+**Spec requirement:** A subscribe-only key can attach to any channel, but the
+server refuses a publish on it. The refusal is a NACK for the message, not a
+channel-scoped ERROR: the publish fails with the NACK's error (code 40160,
+status 401), and neither the channel nor the connection changes state.
+
+### Setup
+```pseudo
+channel_name = "publish-not-allowed-" + random_id()
+
+# Use key with subscribe-only capability
+client = Realtime(options: ClientOptions(
+  key: subscribe_only_key,
+  endpoint: "nonprod:sandbox",
+  autoConnect: false,
+  useBinaryProtocol: PROTOCOL == "msgpack"
+))
+
+client.connect()
+AWAIT_STATE client.connection.state == CONNECTED
+
+channel = client.channels.get(channel_name)
+
+# Attach succeeds (subscribe-only key can attach to any channel)
+AWAIT channel.attach()
+ASSERT channel.state == ATTACHED
+```
+
+### Test Steps
+```pseudo
+# Publish should fail — key lacks publish capability
+AWAIT channel.publish(name: "test", data: "data") FAILS WITH error
+```
+
+### Assertions
+```pseudo
+ASSERT error.code == 40160
+ASSERT error.statusCode == 401
+
+# A NACK fails only the message: the channel stays ATTACHED
+ASSERT channel.state == ATTACHED
+ASSERT channel.errorReason IS NULL
+
+# Connection should remain connected
+ASSERT client.connection.state == CONNECTED
+
+CLOSE_CLIENT(client)
 ```
