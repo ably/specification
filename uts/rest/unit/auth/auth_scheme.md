@@ -377,6 +377,12 @@ AWAIT client.request("GET", "/channels/test") FAILS WITH error
 ASSERT error.code == 40171  # Token error with no means of renewal
 ```
 
+### Assertions
+```pseudo
+# One request, which the server rejected; RSA4a2 forbids a retry
+ASSERT captured_requests.length == 1
+```
+
 ---
 
 ## RSA1 - Auth method priority
