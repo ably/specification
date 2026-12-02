@@ -1306,9 +1306,9 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
     - `(TM9d4)` `version` - set to the `version` of the patch
   - `(TM9e)` If any operation of the patch cannot be applied, as specified by the clauses below, `applyPatch` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400, and must not return a result. The `message` of the `ErrorInfo` should identify the operation that could not be applied, by its index in `patches.data` or `patches.extras.headers`.
   - `(TM9f)` The SDK must apply the operations of `patches.data` ([MPA2a](#MPA2a)) in order, each to the `data` that results from the previous one, starting with the `data` of the message:
-    - `(TM9f1)` An operation whose `op` is not `set`, `append` or `remove`, or whose `encoding` is neither absent nor `json` ([MPD2d](#MPD2d), [MPD4c](#MPD4c)), cannot be applied.
+    - `(TM9f1)` An operation whose `op` is not `set`, `append` or `remove` cannot be applied, nor can an operation other than a `set` without a `path` ([TM9f2a](#TM9f2a)) whose `encoding` is neither absent nor `json` ([MPD2d](#MPD2d), [MPD4c](#MPD4c)).
     - `(TM9f2)` An operation without a `path`, or with an empty `path`, applies to the whole of `data`:
-      - `(TM9f2a)` `set` replaces `data`. If the `encoding` of the operation is `json`, the operation's JSON text must represent an object or an array, otherwise the operation cannot be applied; the resulting `data` is the JSON-encodable object or array that it represents, and the resulting `encoding` is empty. Otherwise, the resulting `data` and `encoding` are the `data` and `encoding` of the operation.
+      - `(TM9f2a)` `set` replaces `data`. If the `encoding` of the operation is `json`, the resulting `data` is the JSON value that the operation's JSON text represents, which can be any JSON value, including a number, string, boolean or `null`, and the resulting `encoding` is empty. Otherwise, the resulting `data` and `encoding` are the `data` and `encoding` of the operation, whatever they are.
       - `(TM9f2b)` `append`, if `data` is absent, and the `data` of the operation is a string and the `encoding` of the operation is empty, sets `data` to the `data` of the operation. The resulting `encoding` is empty.
       - `(TM9f2c)` `append`, if `data` and the `data` of the operation are both strings, and both the `encoding` of the message and the `encoding` of the operation are empty, sets `data` to their concatenation. The resulting `encoding` is empty.
       - `(TM9f2d)` Any other `append`, and any `remove`, cannot be applied.
@@ -1364,7 +1364,7 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
   - `(MPD2a)` `op` string - the operation: `set`, `append` or `remove`
   - `(MPD2b)` `path` string (optional) - a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) to a value inside `data`. Without a `path`, the operation applies to the whole of `data`.
   - `(MPD2c)` `data` string, binary, or any JSON-encodable value, including a number, boolean or `null` (optional) - the value that the operation uses. It is binary only for an operation without a `path`, which appends to or sets the whole of `data`.
-  - `(MPD2d)` `encoding` string (optional) - either absent or `json`. A string `data` with the `encoding` `json` holds JSON text.
+  - `(MPD2d)` `encoding` string (optional) - either absent or `json`, except that a received `set` without a `path` can carry any `encoding` that a message's `data` can ([TM9f2a](#TM9f2a)). A string `data` with the `encoding` `json` holds JSON text.
 - `(MPD3)` When sending a `MessagePatches` ([RSL15g](#RSL15g), [RTL32f](#RTL32f)), the SDK must encode the `data` of each `MessagePatchDataOperation` as follows, and must not mutate the user-supplied operation:
   - `(MPD3a)` A string is sent unchanged, as a string, and the `encoding` is unchanged.
   - `(MPD3b)` The `encoding` of each operation supplied by the user is either absent or `json`. If it is neither, or the `data` of the operation is binary and the operation has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
@@ -1375,7 +1375,7 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
   - `(MPD4a)` If the `encoding` is `json`, the SDK must not decode the JSON text: the `data` must be left as a string holding the JSON text, and the `encoding` must be `json`.
   - `(MPD4b)` This clause is non-normative. A JSON value is left as text so that `Message.applyPatch` can insert it into JSON text verbatim ([TM9f5a](#TM9f5a)), and so that the user can parse it into the type of the value that it changes.
   - `(MPD4c)` The SDK must not apply the decryption rules of [RSL5](#RSL5), nor the delta decoding rules of [RTL19](#RTL19) and [RTL20](#RTL20), to the `data` of an operation, and must not use it as the base payload for delta decoding. Other than per [MPD4d](#MPD4d), if the `data` is not a string, or the `encoding` is neither absent nor `json`, the SDK must leave both as they are, and must not fail to decode the `Message`.
-  - `(MPD4d)` Binary `data` is decoded as a binary message payload is: MessagePack binary is left as binary, and when using JSON, a string with the `encoding` `base64` is decoded from Base64 to binary, and the `encoding` removed.
+  - `(MPD4d)` Binary `data` is decoded as a binary message payload is: MessagePack binary is left as binary, and when using JSON, a string whose `encoding` ends with `base64` is decoded from Base64 to binary, and `base64` removed from the end of the `encoding`. Only a `set` without a `path` can leave an `encoding` other than `json` once `base64` is removed ([TM9f2a](#TM9f2a)).
 
 #### MessagePatchHeaderOperation
 
