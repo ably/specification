@@ -200,13 +200,13 @@ ASSERT patched.encoding IS null OR patched.encoding == ""
 
 ---
 
-## TM9f5 — binary JSON text is patched as its UTF-8 text is
+## TM9f3 — a path operation on binary data cannot be applied
 
-**Test ID**: `rest/unit/TM9f5/splice-into-binary-json-1`
+**Test ID**: `rest/unit/TM9f3/path-on-binary-rejected-0`
 
-**Spec requirement:** TM9f5 — If `data` is binary holding JSON text, the result is binary holding the changed JSON text.
+**Spec requirement:** TM9f3 — An operation with a path applies to JSON held as a JSON-encodable object or array, or as a string holding JSON text. If `data` is anything else, including binary, the operation cannot be applied.
 
-Tests that a message whose `data` is binary UTF-8 JSON gives binary data with the same text a string message gives.
+Tests that a path operation on binary `data` fails, even when the binary holds UTF-8 JSON text.
 
 ### Test Steps
 ```pseudo
@@ -215,14 +215,13 @@ message = decode({ "data": base64_encode(utf8_encode(text)), "encoding": "base64
 patch = decode_patch({
   "data": [{ "op": "append", "path": "/content/0/text", "data": "lo" }]
 })
-
-patched = Message.applyPatch(message, patch)
 ```
 
 ### Assertions
 ```pseudo
-ASSERT patched.data IS Binary
-ASSERT utf8_decode(patched.data) == "{ \"content\" : [ {\"text\":\"Hello\"} ] }"
+Message.applyPatch(message, patch) FAILS WITH error
+ASSERT error.code == 40000
+ASSERT error.statusCode == 400
 ```
 
 ---
