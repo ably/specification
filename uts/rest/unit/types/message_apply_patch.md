@@ -346,8 +346,8 @@ ASSERT patched.data ENDS WITH "\"}"
 | Spec | Requirement |
 |------|-------------|
 | TM9f2a | `set` without a path replaces `data` and `encoding`; a `json` value of any type is decoded and the `encoding` is empty |
-| TM9f2b | `append` to absent `data` sets it to the operation's `data`, and the `encoding` is empty |
-| TM9f2c | `append` of a string to a string concatenates them, and the `encoding` is empty |
+| TM9f2b | `append` to absent `data` sets it to the operation's `data`, string or binary, and the `encoding` is empty |
+| TM9f2c | `append` of a string to a string, or binary to binary, concatenates them, and the `encoding` is empty |
 
 Tests the operations without a `path`.
 
@@ -361,6 +361,19 @@ ASSERT Message.applyPatch(decode({ "data": "hello" }), append).data == "hello wo
 # TM9f2b — absent data
 appended = Message.applyPatch(decode({}), append)
 ASSERT appended.data == " world"
+ASSERT appended.encoding IS null OR appended.encoding == ""
+
+append_binary = decode_patch({ "data": [{ "op": "append", "data": "Aw==", "encoding": "base64" }] })
+
+# TM9f2c — binary
+appended = Message.applyPatch(decode({ "data": "AQI=", "encoding": "base64" }), append_binary)
+ASSERT appended.data IS Binary
+ASSERT appended.data == base64_decode("AQID")
+ASSERT appended.encoding IS null OR appended.encoding == ""
+
+# TM9f2b — absent data, binary
+appended = Message.applyPatch(decode({}), append_binary)
+ASSERT appended.data == base64_decode("Aw==")
 ASSERT appended.encoding IS null OR appended.encoding == ""
 
 # TM9f2a — set to a JSON value
@@ -420,9 +433,14 @@ Message.applyPatch(message, remove) FAILS WITH error
 ASSERT error.code == 40000
 ASSERT error.statusCode == 400
 
-# A string cannot be appended to binary data
+# A string cannot be appended to binary data, nor binary to a string
 binary = decode({ "data": "AQI=", "encoding": "base64" })
 Message.applyPatch(binary, append) FAILS WITH error
+ASSERT error.code == 40000
+ASSERT error.statusCode == 400
+
+append_binary = decode_patch({ "data": [{ "op": "append", "data": "AQI=", "encoding": "base64" }] })
+Message.applyPatch(decode({ "data": "text" }), append_binary) FAILS WITH error
 ASSERT error.code == 40000
 ASSERT error.statusCode == 400
 
