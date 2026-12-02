@@ -1321,6 +1321,7 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
       - `(TM9f3f)` `append` requires that the last reference token references an existing value that is a string, and that the `data` of the operation is a string and the `encoding` of the operation is empty; it replaces the value with the concatenation of the value and the `data` of the operation. Otherwise, including if the last reference token is `-`, the operation cannot be applied.
       - `(TM9f3g)` `remove` requires that the last reference token references an existing value; it removes the member from an object, or the element from an array, moving every later element to the index before it. Otherwise, including if the last reference token is `-`, the operation cannot be applied.
       - `(TM9f3h)` The value of an operation is: the JSON value that its `data` represents, if its `encoding` is `json`; and otherwise its `data`.
+      - `(TM9f3i)` An operation whose `data` is binary cannot be applied.
     - `(TM9f4)` If `data` is a JSON-encodable object or array, the result of an operation with a `path` must be a JSON-encodable object or array, as described by [TM9f3](#TM9f3). The SDK must add or set a member named by a reference token as an ordinary member of the object.
     - `(TM9f5)` If `data` is a string holding JSON text, the result of an operation with a `path` must be a string holding the JSON text that results from changing only the text described below. All other text, including whitespace, the order of members, and the text of every number and string, must be unchanged.
       - `(TM9f5a)` The _value text_ of an operation is: its `data`, verbatim, if its `encoding` is `json`; and otherwise the JSON string ([RFC 8259 section 7](https://www.rfc-editor.org/rfc/rfc8259#section-7)) of its value ([TM9f3h](#TM9f3h)).
@@ -1362,17 +1363,19 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
 - `(MPD2)` The attributes of `MessagePatchDataOperation` consist of:
   - `(MPD2a)` `op` string - the operation: `set`, `append` or `remove`
   - `(MPD2b)` `path` string (optional) - a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) to a value inside `data`. Without a `path`, the operation applies to the whole of `data`.
-  - `(MPD2c)` `data` string, or any JSON-encodable value, including a number, boolean or `null` (optional) - the value that the operation uses. It is never binary.
+  - `(MPD2c)` `data` string, binary, or any JSON-encodable value, including a number, boolean or `null` (optional) - the value that the operation uses. It is binary only for an operation without a `path`, which appends to or sets the whole of `data`.
   - `(MPD2d)` `encoding` string (optional) - either absent or `json`. A string `data` with the `encoding` `json` holds JSON text.
 - `(MPD3)` When sending a `MessagePatches` ([RSL15g](#RSL15g), [RTL32f](#RTL32f)), the SDK must encode the `data` of each `MessagePatchDataOperation` as follows, and must not mutate the user-supplied operation:
   - `(MPD3a)` A string is sent unchanged, as a string, and the `encoding` is unchanged.
-  - `(MPD3b)` The `encoding` of every operation sent is either absent or `json`. If the `data` of an operation is binary, or its `encoding` is neither absent nor `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
-  - `(MPD3c)` Any other value, including a number, boolean or `null`, is stringified as JSON, sent as a string (a MessagePack string when using MessagePack), and the `encoding` is set to `json`. Unlike [RSL4c3](#RSL4c3) and [RSL4d3](#RSL4d3), this applies to every JSON value, not only objects and arrays.
+  - `(MPD3b)` The `encoding` of each operation supplied by the user is either absent or `json`. If it is neither, or the `data` of the operation is binary and the operation has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+  - `(MPD3c)` Any other value that is not binary, including a number, boolean or `null`, is stringified as JSON, sent as a string (a MessagePack string when using MessagePack), and the `encoding` is set to `json`. Unlike [RSL4c3](#RSL4c3) and [RSL4d3](#RSL4d3), this applies to every JSON value, not only objects and arrays.
   - `(MPD3d)` An operation without `data`, such as a `remove`, is sent without `data` or `encoding`.
-- `(MPD4)` When decoding a received `Message` ([RSL6](#RSL6), [TM3](#TM3)), the SDK must leave the `data` and `encoding` of each `MessagePatchDataOperation` of its `patches` as they were received: Ably sends `data` as a string, with an `encoding` that is either absent or `json` ([MPD2d](#MPD2d)). In particular:
+  - `(MPD3e)` Binary `data` is encoded as a binary message payload is ([RSL4c1](#RSL4c1), [RSL4d1](#RSL4d1)): as MessagePack binary when using MessagePack, and when using JSON as a Base64 string with the `encoding` set to `base64`.
+- `(MPD4)` When decoding a received `Message` ([RSL6](#RSL6), [TM3](#TM3)), the SDK must leave the `data` and `encoding` of each `MessagePatchDataOperation` of its `patches` as they were received, other than decoding binary `data` per [MPD4d](#MPD4d): Ably sends `data` as a string, with an `encoding` that is either absent or `json` ([MPD2d](#MPD2d)), or as binary. In particular:
   - `(MPD4a)` If the `encoding` is `json`, the SDK must not decode the JSON text: the `data` must be left as a string holding the JSON text, and the `encoding` must be `json`.
   - `(MPD4b)` This clause is non-normative. A JSON value is left as text so that `Message.applyPatch` can insert it into JSON text verbatim ([TM9f5a](#TM9f5a)), and so that the user can parse it into the type of the value that it changes.
-  - `(MPD4c)` The SDK must not apply the decryption rules of [RSL5](#RSL5), nor the delta decoding rules of [RTL19](#RTL19) and [RTL20](#RTL20), to the `data` of an operation, and must not use it as the base payload for delta decoding. If the `data` is not a string, or the `encoding` is neither absent nor `json`, the SDK must leave both as they are, and must not fail to decode the `Message`.
+  - `(MPD4c)` The SDK must not apply the decryption rules of [RSL5](#RSL5), nor the delta decoding rules of [RTL19](#RTL19) and [RTL20](#RTL20), to the `data` of an operation, and must not use it as the base payload for delta decoding. Other than per [MPD4d](#MPD4d), if the `data` is not a string, or the `encoding` is neither absent nor `json`, the SDK must leave both as they are, and must not fail to decode the `Message`.
+  - `(MPD4d)` Binary `data` is decoded as a binary message payload is: MessagePack binary is left as binary, and when using JSON, a string with the `encoding` `base64` is decoded from Base64 to binary, and the `encoding` removed.
 
 #### MessagePatchHeaderOperation
 
@@ -2686,7 +2689,7 @@ Each type, method, and attribute is labelled with the name of one or more clause
     class MessagePatchDataOperation: // MPD*
       op: String // MPD2a
       path: String? // MPD2b
-      data: (String | JsonValue)? // MPD2c
+      data: (String | Binary | JsonValue)? // MPD2c
       encoding: String? // MPD2d
 
     class MessagePatchHeaderOperation: // MPH*

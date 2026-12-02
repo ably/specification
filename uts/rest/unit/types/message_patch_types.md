@@ -1,6 +1,6 @@
 # Message Patch Type Tests
 
-Spec points: `TM5`, `TM2v`, `MPA1`, `MPA2`, `MPA2a`, `MPA2b`, `MPA2b1`, `MPA2b2`, `MPA2b3`, `MPD2`, `MPD2a`–`MPD2d`, `MPD4`, `MPD4a`, `MPD4c`, `MPH2`, `MPH2a`–`MPH2c`, `MPU2`, `MPU2a`, `MPU2b`, `MPP2`, `MPP2a`
+Spec points: `TM5`, `TM2v`, `MPA1`, `MPA2`, `MPA2a`, `MPA2b`, `MPA2b1`, `MPA2b2`, `MPA2b3`, `MPD2`, `MPD2a`–`MPD2d`, `MPD4`, `MPD4a`, `MPD4c`, `MPD4d`, `MPH2`, `MPH2a`–`MPH2c`, `MPU2`, `MPU2a`, `MPU2b`, `MPP2`, `MPP2a`
 
 ## Test Type
 Unit test (no mocking needed — pure type construction, encoding and decoding)
@@ -113,7 +113,7 @@ ASSERT msg.patches.extras.privileged.op == "remove"
 
 ---
 
-## MPD4, MPD4a, MPD4c — operation values are left as received, keeping JSON values as text
+## MPD4, MPD4a, MPD4c, MPD4d — operation values are left as received, keeping JSON values as text
 
 **Test ID**: `rest/unit/MPD4/patch-values-decoded-0`
 
@@ -122,8 +122,9 @@ ASSERT msg.patches.extras.privileged.op == "remove"
 | MPD4 | The `data` and `encoding` of each operation are left as received |
 | MPD4a | If the `encoding` is `json`, the JSON text is not decoded: `data` stays as JSON text with `encoding` `json` |
 | MPD4c | If the `encoding` is neither absent nor `json`, the `data` and `encoding` are left as they are, and the `Message` is still decoded |
+| MPD4d | Binary `data`, sent on the JSON protocol as Base64 with the `encoding` `base64`, is decoded to binary |
 
-Tests that each operation's value is not decoded as a message's `data` is: a JSON value stays as JSON text, a string stays a string, and an unexpected `encoding` is not inverted.
+Tests that each operation's value is not decoded as a message's `data` is: a JSON value stays as JSON text, a string stays a string, and an unexpected `encoding` is not inverted. Only binary is decoded, as a binary message payload is.
 
 ### Test Steps
 ```pseudo
@@ -135,7 +136,8 @@ msg = AWAIT Message.fromEncoded({
       { "op": "set", "path": "/a", "data": "{\"b\":1}", "encoding": "json" },
       { "op": "set", "path": "/n", "data": "42", "encoding": "json" },
       { "op": "append", "path": "/d", "data": "text" },
-      { "op": "set", "path": "/c", "data": "AQI=", "encoding": "base64" }
+      { "op": "append", "data": "AQI=", "encoding": "base64" },
+      { "op": "set", "path": "/c", "data": "x", "encoding": "utf-8" }
     ]
   }
 })
@@ -155,9 +157,14 @@ ASSERT ops[1].encoding == "json"
 ASSERT ops[2].data == "text"
 ASSERT ops[2].encoding IS null OR ops[2].encoding == ""
 
+# MPD4d — binary is decoded from Base64
+ASSERT ops[3].data IS Binary
+ASSERT ops[3].data == base64_decode("AQI=")
+ASSERT ops[3].encoding IS null OR ops[3].encoding == ""
+
 # MPD4c — an unexpected encoding is not inverted
-ASSERT ops[3].data == "AQI="
-ASSERT ops[3].encoding == "base64"
+ASSERT ops[4].data == "x"
+ASSERT ops[4].encoding == "utf-8"
 ```
 
 ---

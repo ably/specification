@@ -1,6 +1,6 @@
 # RealtimeChannel PatchMessage Tests
 
-Spec points: `RTL32`, `RTL32b`, `RTL32b1`, `RTL32d`, `RTL32f`, `RTL32g`, `MPD3`, `MPD4`, `MPD4a`, `TM2v`, `TM9`
+Spec points: `RTL32`, `RTL32b`, `RTL32b1`, `RTL32d`, `RTL32f`, `RTL32g`, `MPD3`, `MPD3e`, `MPD4`, `MPD4a`, `TM2v`, `TM9`
 
 ## Test Type
 Unit test with mocked WebSocket
@@ -106,6 +106,7 @@ CLOSE_CLIENT(client)
 |------|-------------|
 | RTL32f | The `data` of each operation in `patches` must be encoded per MPD3 |
 | MPD3c | Any other value, including a number or boolean, is stringified as JSON with `encoding` `json` |
+| MPD3e | Binary is sent as Base64 with the `encoding` `base64` |
 
 Tests that the realtime path encodes each operation's value as the REST path does.
 
@@ -147,7 +148,8 @@ AWAIT channel.patchMessage(
     patches: MessagePatches(data: [
       MessagePatchDataOperation(op: "set", path: "/obj", data: { "b": 1 }),
       MessagePatchDataOperation(op: "set", path: "/name", data: "text"),
-      MessagePatchDataOperation(op: "set", path: "/done", data: true)
+      MessagePatchDataOperation(op: "set", path: "/done", data: true),
+      MessagePatchDataOperation(op: "append", data: base64_decode("AQI="))
     ])
   )
 )
@@ -166,6 +168,7 @@ ASSERT ops[0]["encoding"] == "json"
 ASSERT ops[1] == { "op": "set", "path": "/name", "data": "text" }
 ASSERT ops[2]["data"] == "true"
 ASSERT ops[2]["encoding"] == "json"
+ASSERT ops[3] == { "op": "append", "data": "AQI=", "encoding": "base64" }
 CLOSE_CLIENT(client)
 ```
 

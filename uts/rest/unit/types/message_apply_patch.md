@@ -471,6 +471,7 @@ ASSERT message.extras == { "headers": { "h": "v" } }
 | TM9f3e | `set` of an array element requires `-` or an existing index |
 | TM9f3f | `append` requires an existing string, and cannot use `-` |
 | TM9f3g | `remove` requires an existing value, and cannot use `-` |
+| TM9f3i | An operation with a binary value cannot be applied |
 
 Tests each case that cannot be applied, against both decoded JSON data and JSON text, since the SDK applies operations to each form separately (TM9f4, TM9f5).
 
@@ -490,7 +491,8 @@ cases = [
   [{ "a": 1 },  { "op": "set", "path": "/~2", "data": "x" }],      # TM9f3a: invalid "~" escape
   [{ "a": 1 },  { "op": "remove", "path": "/b" }],                 # TM9f3g: /b does not exist
   [{ "a": 1 },  { "op": "move", "path": "/a" }],                   # TM9f1: unknown op
-  [{ "a": 1 },  { "op": "set", "path": "/a", "data": "AQI=", "encoding": "base64" }]  # TM9f1: encoding not json
+  [{ "a": 1 },  { "op": "set", "path": "/a", "data": "x", "encoding": "utf-8" }],  # TM9f1: encoding not json
+  [{ "a": 1 },  { "op": "set", "path": "/a", "data": "AQI=", "encoding": "base64" }]  # TM9f3i: binary value
 ]
 
 FOR [data, op] IN cases:
@@ -511,8 +513,8 @@ ASSERT error.code == 40000
 
 # TM9f1 — an encoding other than json cannot be applied to the whole of data either
 FOR op IN [
-  { "op": "set", "data": "AQI=", "encoding": "base64" },
-  { "op": "append", "data": "AQI=", "encoding": "base64" }
+  { "op": "set", "data": "x", "encoding": "utf-8" },
+  { "op": "append", "data": "x", "encoding": "utf-8" }
 ]:
   Message.applyPatch(decode({ "data": "text" }), decode_patch({ "data": [op] })) FAILS WITH error
   ASSERT error.code == 40000

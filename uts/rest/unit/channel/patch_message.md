@@ -1,6 +1,6 @@
 # REST Channel PatchMessage Tests
 
-Spec points: `RSL15`, `RSL15a`, `RSL15b`, `RSL15b1`, `RSL15e`, `RSL15g`, `RSL15h`, `MPD3`, `MPD3a`, `MPD3c`, `MPD3d`
+Spec points: `RSL15`, `RSL15a`, `RSL15b`, `RSL15b1`, `RSL15e`, `RSL15g`, `RSL15h`, `MPD3`, `MPD3a`, `MPD3b`, `MPD3c`, `MPD3d`, `MPD3e`
 
 ## Test Type
 Unit test with mocked HTTP client
@@ -103,8 +103,9 @@ ASSERT result.versionSerial == "vs1"
 | MPD3a | A string is sent unchanged |
 | MPD3c | Any other value, including a number, boolean or `null`, is stringified as JSON with `encoding` `json` |
 | MPD3d | An operation without `data` is sent without `data` or `encoding` |
+| MPD3e | Binary is sent as Base64 with the `encoding` `base64` |
 
-Tests that each operation's value is encoded for the JSON protocol, including JSON values that are not objects or arrays.
+Tests that each operation's value is encoded for the JSON protocol, including JSON values that are not objects or arrays, and binary.
 
 ### Setup
 ```pseudo
@@ -139,7 +140,8 @@ AWAIT channel.patchMessage(
       MessagePatchDataOperation(op: "set", path: "/count", data: 42),
       MessagePatchDataOperation(op: "set", path: "/done", data: true),
       MessagePatchDataOperation(op: "set", path: "/cleared", data: null),
-      MessagePatchDataOperation(op: "remove", path: "/old")
+      MessagePatchDataOperation(op: "remove", path: "/old"),
+      MessagePatchDataOperation(op: "append", data: base64_decode("AQI="))
     ])
   )
 )
@@ -148,7 +150,7 @@ AWAIT channel.patchMessage(
 ### Assertions
 ```pseudo
 ops = parse_json(captured_requests[0].body)["patches"]["data"]
-ASSERT ops.length == 7
+ASSERT ops.length == 8
 
 # MPD3a — string unchanged
 ASSERT ops[0] == { "op": "append", "path": "/text", "data": "lo" }
@@ -168,6 +170,9 @@ ASSERT ops[5]["encoding"] == "json"
 
 # MPD3d — no data, no encoding
 ASSERT ops[6] == { "op": "remove", "path": "/old" }
+
+# MPD3e — binary as Base64
+ASSERT ops[7] == { "op": "append", "data": "AQI=", "encoding": "base64" }
 ```
 
 ---
@@ -181,6 +186,7 @@ ASSERT ops[6] == { "op": "remove", "path": "/old" }
 | RSL15g | The `data` of each operation in `patches` must be encoded per MPD3 |
 | MPD3a | A string is sent unchanged, as a string |
 | MPD3c | Any other value is stringified as JSON, sent as a MessagePack string, with `encoding` `json` |
+| MPD3e | Binary is sent as MessagePack binary |
 
 Tests that each operation's value is encoded for the MessagePack protocol.
 
@@ -212,7 +218,8 @@ AWAIT channel.patchMessage(
     serial: "s1",
     patches: MessagePatches(data: [
       MessagePatchDataOperation(op: "append", path: "/text", data: "lo"),
-      MessagePatchDataOperation(op: "set", path: "/count", data: 42)
+      MessagePatchDataOperation(op: "set", path: "/count", data: 42),
+      MessagePatchDataOperation(op: "append", data: base64_decode("AQI="))
     ])
   )
 )
@@ -231,6 +238,55 @@ ASSERT "encoding" NOT IN ops[0] OR ops[0]["encoding"] IS null
 ASSERT ops[1]["data"] IS String
 ASSERT ops[1]["data"] == "42"
 ASSERT ops[1]["encoding"] == "json"
+
+# binary as MessagePack binary
+ASSERT ops[2]["data"] IS Binary
+ASSERT ops[2]["data"] == base64_decode("AQI=")
+ASSERT "encoding" NOT IN ops[2] OR ops[2]["encoding"] IS null
+```
+
+---
+
+## MPD3b — patchMessage fails on binary with a path, or an unsupported encoding
+
+**Test ID**: `rest/unit/MPD3b/patch-values-rejected-0`
+
+**Spec requirement:** MPD3b — If the `encoding` of an operation is neither absent nor `json`, or its `data` is binary and it has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+
+Tests that each operation that cannot be sent fails `patchMessage()` without sending a request.
+
+### Setup
+```pseudo
+captured_requests = []
+
+mock_http = MockHttpClient(
+  onConnectionAttempt: (conn) => conn.respond_with_success(),
+  onRequest: (req) => {
+    captured_requests.append(req)
+    req.respond_with(200, { "versionSerial": "vs1" })
+  }
+)
+install_mock(mock_http)
+
+client = Rest(options: ClientOptions(key: "appId.keyId:keySecret"))
+channel = client.channels.get("test-MPD3b-${random_id()}")
+```
+
+### Test Steps and Assertions
+```pseudo
+FOR op IN [
+  MessagePatchDataOperation(op: "append", path: "/bin", data: base64_decode("AQI=")),
+  MessagePatchDataOperation(op: "set", data: base64_decode("AQI="), encoding: "json"),
+  MessagePatchDataOperation(op: "set", path: "/a", data: "x", encoding: "utf-8")
+]:
+  AWAIT channel.patchMessage(Message(
+    serial: "s1",
+    patches: MessagePatches(data: [op])
+  )) FAILS WITH error
+  ASSERT error.code == 40000
+  ASSERT error.statusCode == 400
+
+ASSERT captured_requests.length == 0
 ```
 
 ---
