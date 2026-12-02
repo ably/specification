@@ -137,7 +137,8 @@ msg = AWAIT Message.fromEncoded({
       { "op": "set", "path": "/n", "data": "42", "encoding": "json" },
       { "op": "append", "path": "/d", "data": "text" },
       { "op": "append", "data": "AQI=", "encoding": "base64" },
-      { "op": "set", "path": "/c", "data": "x", "encoding": "utf-8" }
+      { "op": "set", "path": "/c", "data": "x", "encoding": "utf-8" },
+      { "op": "set", "data": "AQI=", "encoding": "cipher+aes-128-cbc/base64" }
     ]
   }
 })
@@ -165,6 +166,10 @@ ASSERT ops[3].encoding IS null OR ops[3].encoding == ""
 # MPD4c — an unexpected encoding is not inverted
 ASSERT ops[4].data == "x"
 ASSERT ops[4].encoding == "utf-8"
+
+# MPD4d, MPD4c — only base64 is decoded, and the rest of the encoding is kept
+ASSERT ops[5].data == base64_decode("AQI=")
+ASSERT ops[5].encoding == "cipher+aes-128-cbc"
 ```
 
 ---

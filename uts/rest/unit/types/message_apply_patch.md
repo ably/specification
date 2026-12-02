@@ -345,7 +345,7 @@ ASSERT patched.data ENDS WITH "\"}"
 
 | Spec | Requirement |
 |------|-------------|
-| TM9f2a | `set` without a path replaces `data`; a `json` object or array is decoded and the `encoding` is empty |
+| TM9f2a | `set` without a path replaces `data` and `encoding`; a `json` value of any type is decoded and the `encoding` is empty |
 | TM9f2b | `append` to absent `data` sets it to the operation's `data`, and the `encoding` is empty |
 | TM9f2c | `append` of a string to a string concatenates them, and the `encoding` is empty |
 
@@ -372,21 +372,39 @@ ASSERT patched.encoding IS null OR patched.encoding == ""
 # TM9f2a — set to a string
 set_string = decode_patch({ "data": [{ "op": "set", "data": "replaced" }] })
 ASSERT Message.applyPatch(decode({ "data": "{\"a\":1}", "encoding": "json" }), set_string).data == "replaced"
+
+# TM9f2a — set to a JSON scalar
+FOR [text, value] IN [["null", null], ["1", 1], ["true", true], ["\"s\"", "s"]]:
+  set_scalar = decode_patch({ "data": [{ "op": "set", "data": text, "encoding": "json" }] })
+  patched = Message.applyPatch(decode({ "data": "hello" }), set_scalar)
+  ASSERT patched.data == value
+  ASSERT patched.encoding IS null OR patched.encoding == ""
+
+# TM9f2a — set to binary
+set_binary = decode_patch({ "data": [{ "op": "set", "data": "AQI=", "encoding": "base64" }] })
+patched = Message.applyPatch(decode({ "data": "hello" }), set_binary)
+ASSERT patched.data == base64_decode("AQI=")
+ASSERT patched.encoding IS null OR patched.encoding == ""
+
+# TM9f2a — set with another encoding, which is kept
+set_encoded = decode_patch({ "data": [{ "op": "set", "data": "AQI=", "encoding": "cipher+aes-128-cbc/base64" }] })
+patched = Message.applyPatch(decode({ "data": "hello" }), set_encoded)
+ASSERT patched.data == base64_decode("AQI=")
+ASSERT patched.encoding == "cipher+aes-128-cbc"
 ```
 
 ---
 
-## TM9f2a, TM9f2d — rejects whole-data operations that cannot be applied
+## TM9f2d — rejects whole-data operations that cannot be applied
 
 **Test ID**: `rest/unit/TM9f2d/append-whole-non-string-0`
 
 | Spec | Requirement |
 |------|-------------|
-| TM9f2a | `set` without a path of a `json` value that is not an object or array cannot be applied |
 | TM9f2b | `append` to absent `data` requires the operation's `encoding` to be empty |
 | TM9f2d | Any other `append` without a path, and any `remove` without a path, cannot be applied |
 
-Tests that appending without a path to decoded JSON data, appending a JSON value without a path, setting the whole of `data` to a JSON scalar, and removing without a path, fail.
+Tests that appending without a path to decoded JSON data, appending a JSON value without a path, and removing without a path, fail.
 
 ### Test Steps and Assertions
 ```pseudo
@@ -412,13 +430,6 @@ ASSERT error.statusCode == 400
 append_json = decode_patch({ "data": [{ "op": "append", "data": "\"x\"", "encoding": "json" }] })
 FOR target IN [decode({}), decode({ "data": "text" })]:
   Message.applyPatch(target, append_json) FAILS WITH error
-  ASSERT error.code == 40000
-  ASSERT error.statusCode == 400
-
-# TM9f2a — a JSON scalar cannot replace the whole of data
-FOR value IN ["null", "1", "true", "\"s\""]:
-  set_scalar = decode_patch({ "data": [{ "op": "set", "data": value, "encoding": "json" }] })
-  Message.applyPatch(decode({ "data": "hello" }), set_scalar) FAILS WITH error
   ASSERT error.code == 40000
   ASSERT error.statusCode == 400
 ```
@@ -463,7 +474,7 @@ ASSERT message.extras == { "headers": { "h": "v" } }
 
 | Spec | Requirement |
 |------|-------------|
-| TM9f1 | An `op` other than `set`, `append` or `remove`, or an `encoding` other than absent or `json`, cannot be applied |
+| TM9f1 | An `op` other than `set`, `append` or `remove`, or, other than for a `set` without a path, an `encoding` other than absent or `json`, cannot be applied |
 | TM9f3 | A path operation requires `data` to be a JSON object or array |
 | TM9f3a | A `path` must be a JSON Pointer |
 | TM9f3b | Every reference token but the last must reference an existing value |
@@ -511,14 +522,11 @@ patch = decode_patch({ "data": [{ "op": "set", "path": "/a", "data": "x" }] })
 Message.applyPatch(not_container, patch) FAILS WITH error
 ASSERT error.code == 40000
 
-# TM9f1 — an encoding other than json cannot be applied to the whole of data either
-FOR op IN [
-  { "op": "set", "data": "x", "encoding": "utf-8" },
-  { "op": "append", "data": "x", "encoding": "utf-8" }
-]:
-  Message.applyPatch(decode({ "data": "text" }), decode_patch({ "data": [op] })) FAILS WITH error
-  ASSERT error.code == 40000
-  ASSERT error.statusCode == 400
+# TM9f1 — an encoding other than json cannot be applied to an append to the whole of data either
+append_encoded = decode_patch({ "data": [{ "op": "append", "data": "x", "encoding": "utf-8" }] })
+Message.applyPatch(decode({ "data": "text" }), append_encoded) FAILS WITH error
+ASSERT error.code == 40000
+ASSERT error.statusCode == 400
 ```
 
 ---
