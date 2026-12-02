@@ -311,17 +311,18 @@ ASSERT patched.data == "{\"a\\u0062\":\"x1\",\"c/d\":\"y2\"}"
 
 | Spec | Requirement |
 |------|-------------|
-| TM9f5c | A new member's name is inserted as a JSON string (RFC 8259 section 7) |
+| TM9f5c | A new member's name is inserted as a JSON string (TM9f5k) |
 | TM9f5e | `append` inserts the JSON string of its `data`, without the enclosing quotation marks |
+| TM9f5k | Only `"`, `\` and control characters are escaped: control characters as `\b`, `\f`, `\n`, `\r` and `\t` where those apply, and otherwise as lowercase `\u` escapes |
 
-Tests that text spliced into JSON text, for both `append` and a new member's name, is escaped so that the result is valid JSON holding the original characters. RFC 8259 allows more than one escaping of a character, so the test parses the result rather than comparing the text.
+Tests that text spliced into JSON text, for both `append` and a new member's name, is escaped exactly as Ably escapes it, so the text is identical to Ably's: `/` and non-ASCII characters are not escaped, and a control character without a short escape gets a lowercase `\u` escape.
 
 ### Test Steps
 ```pseudo
 message = decode({ "data": "{\"t\":\"\"}" })
 patch = decode_patch({
   "data": [
-    { "op": "append", "path": "/t", "data": "q\"b\\n\nt\tc\u0001é<>&" },
+    { "op": "append", "path": "/t", "data": "q\"b\\n\nt\tc\u0001\u001f/é<>&" },
     { "op": "set", "path": "/new\nkey", "data": "v" }
   ]
 })
@@ -332,9 +333,8 @@ patched = Message.applyPatch(message, patch)
 ### Assertions
 ```pseudo
 ASSERT patched.data IS String
-ASSERT json_parse(patched.data) == { "t": "q\"b\\n\nt\tc\u0001é<>&", "new\nkey": "v" }
-ASSERT patched.data STARTS WITH "{\"t\":\"q"
-ASSERT patched.data ENDS WITH "\"}"
+ASSERT patched.data == "{\"t\":\"q\\\"b\\\\n\\nt\\tc\\u0001\\u001f/é<>&\",\"new\\nkey\":\"v\"}"
+ASSERT json_parse(patched.data) == { "t": "q\"b\\n\nt\tc\u0001\u001f/é<>&", "new\nkey": "v" }
 ```
 
 ---
