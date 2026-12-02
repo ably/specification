@@ -901,7 +901,7 @@ An operation that changes the message's `data`, or a value inside it.
 |---|---|---|---|---|
 | op: String ||| MPD2a | The operation: `set` puts a value at the location, `append` adds a string to the end of a string, and `remove` deletes a member of an object or an element of an array. |
 | path: String? ||| MPD2b | A JSON Pointer (RFC 6901), such as `/content/0/text`, to a location inside `data` that holds a JSON object or array. Without a path, the operation applies to the whole of `data`. With `set`, the last token `-` adds an element after the last one in an array. |
-| data: (String \| JsonValue)? ||| MPD2c | The value the operation uses. It cannot be binary. When publishing, objects, arrays, numbers, booleans and `null` are sent as JSON values. On a received patch, a JSON value stays as JSON text, with an `encoding` of `json`, so that you can parse it into the type of the value it changes. |
+| data: (String \| Binary \| JsonValue)? ||| MPD2c | The value the operation uses. It can be binary only for an operation without a `path`, to append to or set the whole of binary `data`. When publishing, objects, arrays, numbers, booleans and `null` are sent as JSON values. On a received patch, a JSON value stays as JSON text, with an `encoding` of `json`, so that you can parse it into the type of the value it changes. |
 | encoding: String? ||| MPD2d | `json` if `data` is JSON text, and otherwise empty. No other encoding is allowed. |
 
 ## class MessagePatchHeaderOperation
