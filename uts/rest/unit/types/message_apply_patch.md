@@ -26,7 +26,7 @@ A message whose `data` is decoded JSON is built with `"encoding": "json"`; a mes
 
 When the result's `data` is JSON text, the tests parse it with the SDK's JSON parser (`json_parse`) and compare the JSON value, not the text, since TM9f5 does not specify the whitespace, member order, or form of numbers and strings in the resulting text (TM9f5a).
 
-Every failure of `applyPatch` is an `ErrorInfo` with `code` 40000 and `statusCode` 400 (TM9a, TM9b, TM9e).
+Every failure of `applyPatch` is an `ErrorInfo` with `statusCode` 400. Its `code` is 40013 for an operation that cannot be applied, whatever the reason (TM9e), and 40000 for a patch whose `action` or `serial` is wrong (TM9a, TM9b).
 
 ---
 
@@ -226,7 +226,7 @@ patch = decode_patch({
 ### Assertions
 ```pseudo
 Message.applyPatch(message, patch) FAILS WITH error
-ASSERT error.code == 40000
+ASSERT error.code == 40013
 ASSERT error.statusCode == 400
 ```
 
@@ -421,6 +421,7 @@ ASSERT patched.encoding == "cipher+aes-128-cbc"
 |------|-------------|
 | TM9f2b | `append` to absent `data` requires the operation's `encoding` to be empty |
 | TM9f2d | Any other `append` without a path, and any `remove` without a path, cannot be applied |
+| TM9e | Each fails with 40013 |
 
 Tests that appending without a path to decoded JSON data, appending a JSON value without a path, and removing without a path, fail.
 
@@ -430,30 +431,30 @@ message = decode({ "data": "{\"a\":1}", "encoding": "json" })
 
 append = decode_patch({ "data": [{ "op": "append", "data": "x" }] })
 Message.applyPatch(message, append) FAILS WITH error
-ASSERT error.code == 40000
+ASSERT error.code == 40013
 ASSERT error.statusCode == 400
 
 remove = decode_patch({ "data": [{ "op": "remove" }] })
 Message.applyPatch(message, remove) FAILS WITH error
-ASSERT error.code == 40000
+ASSERT error.code == 40013
 ASSERT error.statusCode == 400
 
 # A string cannot be appended to binary data, nor binary to a string
 binary = decode({ "data": "AQI=", "encoding": "base64" })
 Message.applyPatch(binary, append) FAILS WITH error
-ASSERT error.code == 40000
+ASSERT error.code == 40013
 ASSERT error.statusCode == 400
 
 append_binary = decode_patch({ "data": [{ "op": "append", "data": "AQI=", "encoding": "base64" }] })
 Message.applyPatch(decode({ "data": "text" }), append_binary) FAILS WITH error
-ASSERT error.code == 40000
+ASSERT error.code == 40013
 ASSERT error.statusCode == 400
 
 # TM9f2b, TM9f2c — the operation's encoding must be empty
 append_json = decode_patch({ "data": [{ "op": "append", "data": "\"x\"", "encoding": "json" }] })
 FOR target IN [decode({}), decode({ "data": "text" })]:
   Message.applyPatch(target, append_json) FAILS WITH error
-  ASSERT error.code == 40000
+  ASSERT error.code == 40013
   ASSERT error.statusCode == 400
 ```
 
@@ -463,7 +464,7 @@ FOR target IN [decode({}), decode({ "data": "text" })]:
 
 **Test ID**: `rest/unit/TM9e/atomic-rejection-0`
 
-**Spec requirement:** TM9e — If any operation cannot be applied, `applyPatch` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400, and must not return a result. The `message` should identify the operation by its index.
+**Spec requirement:** TM9e — If any operation cannot be applied, `applyPatch` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400, and must not return a result. The `message` should identify the operation by its index.
 
 Tests that a failure in the second operation fails the whole patch, and leaves the message unchanged.
 
@@ -482,7 +483,7 @@ patch = decode_patch({
 ### Assertions
 ```pseudo
 Message.applyPatch(message, patch) FAILS WITH error
-ASSERT error.code == 40000
+ASSERT error.code == 40013
 ASSERT error.statusCode == 400
 
 ASSERT message.data == { "a": "x" }
@@ -506,6 +507,7 @@ ASSERT message.extras == { "headers": { "h": "v" } }
 | TM9f3f | `append` requires an existing string, and cannot use `-` |
 | TM9f3g | `remove` requires an existing value, and cannot use `-` |
 | TM9f3i | An operation with a binary value cannot be applied |
+| TM9e | Each case fails with 40013 |
 
 Tests each case that cannot be applied, against both decoded JSON data and JSON text, since the SDK applies operations to each form separately (TM9f4, TM9f5).
 
@@ -536,19 +538,19 @@ FOR [data, op] IN cases:
   ]:
     patch = decode_patch({ "data": [op] })
     Message.applyPatch(message, patch) FAILS WITH error
-    ASSERT error.code == 40000
+    ASSERT error.code == 40013
     ASSERT error.statusCode == 400
 
 # TM9f3 — a path operation on data that is not a JSON object or array
 not_container = decode({ "data": "plain text" })
 patch = decode_patch({ "data": [{ "op": "set", "path": "/a", "data": "x" }] })
 Message.applyPatch(not_container, patch) FAILS WITH error
-ASSERT error.code == 40000
+ASSERT error.code == 40013
 
 # TM9f1 — an encoding other than json cannot be applied to an append to the whole of data either
 append_encoded = decode_patch({ "data": [{ "op": "append", "data": "x", "encoding": "utf-8" }] })
 Message.applyPatch(decode({ "data": "text" }), append_encoded) FAILS WITH error
-ASSERT error.code == 40000
+ASSERT error.code == 40013
 ASSERT error.statusCode == 400
 ```
 
@@ -566,7 +568,7 @@ message = decode({ "data": "x" })
 patch = decode_patch({ "extras": { "headers": [{ "op": "remove", "key": "h" }] } })
 
 Message.applyPatch(message, patch) FAILS WITH error
-ASSERT error.code == 40000
+ASSERT error.code == 40013
 ASSERT error.statusCode == 400
 ```
 

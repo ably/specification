@@ -251,7 +251,7 @@ ASSERT "encoding" NOT IN ops[2] OR ops[2]["encoding"] IS null
 
 **Test ID**: `rest/unit/MPD3b/patch-values-rejected-0`
 
-**Spec requirement:** MPD3b — If the `encoding` of an operation is neither absent nor `json`, or its `data` is binary and it has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+**Spec requirement:** MPD3b — If the `encoding` of an operation is neither absent nor `json`, or its `data` is binary and it has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400.
 
 Tests that each operation that cannot be sent fails `patchMessage()` without sending a request.
 
@@ -283,7 +283,7 @@ FOR op IN [
     serial: "s1",
     patches: MessagePatches(data: [op])
   )) FAILS WITH error
-  ASSERT error.code == 40000
+  ASSERT error.code == 40013
   ASSERT error.statusCode == 400
 
 ASSERT captured_requests.length == 0
