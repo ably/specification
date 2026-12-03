@@ -646,16 +646,16 @@ AWAIT client_b.close()
 
 ---
 
-## RTL32, TM9f5 — Patch applied to JSON text matches the stored text exactly
+## RTL32, TM9f5 — Patch applied to JSON text matches the stored value
 
 **Test ID**: `realtime/integration/RTL32/patch-json-text-apply-5`
 
 | Spec | Requirement |
 |------|-------------|
 | RTL32b1 | `patchMessage()` sends a MESSAGE ProtocolMessage with `MESSAGE_PATCH` action |
-| TM9f5 | For `data` holding JSON text, `applyPatch` changes only the described text, so the result is byte-for-byte the text that Ably stores |
+| TM9f5 | For `data` holding JSON text, `applyPatch` gives JSON text representing the patched value, so it represents the same value as the text that Ably stores |
 
-Tests that when a subscriber's copy of a message holds JSON text, applying a received patch to it gives exactly the text that `getMessage()` returns, including the original formatting, the text of numbers, escaped strings, and a JSON value inserted verbatim.
+Tests that when a subscriber's copy of a message holds JSON text, applying a received patch to it gives JSON text representing the same value as the text that `getMessage()` returns, including escaped strings and a JSON value set by the patch. The test parses both texts with the SDK's JSON parser (`json_parse`) and compares the JSON values, not the text, since TM9f5 does not specify the whitespace, member order, or form of numbers and strings in the resulting text.
 
 ### Setup
 ```pseudo
@@ -743,11 +743,15 @@ stored = poll_until_success(
 ASSERT original.data == text
 
 ASSERT patched.data IS String
-ASSERT patched.data == "{ \"content\" : [ {\"text\":\"Hello \\\"world\\\"\"},\"end\" ], \"n\": 1.0,\"obj\":{\"spaced\":1} }"
+ASSERT json_parse(patched.data) == {
+  "content": [{ "text": "Hello \"world\"" }, "end"],
+  "n": 1,
+  "obj": { "spaced": 1 }
+}
 ASSERT patched.encoding IS null OR patched.encoding == ""
 
 ASSERT stored.data IS String
-ASSERT stored.data == patched.data
+ASSERT json_parse(stored.data) == json_parse(patched.data)
 ```
 
 ### Cleanup

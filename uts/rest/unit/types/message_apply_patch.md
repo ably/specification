@@ -24,6 +24,8 @@ FUNCTION decode_patch(patches, values = {}):
 
 A message whose `data` is decoded JSON is built with `"encoding": "json"`; a message whose `data` is JSON text is built with the text and no encoding, so it decodes to a string.
 
+When the result's `data` is JSON text, the tests parse it with the SDK's JSON parser (`json_parse`) and compare the JSON value, not the text, since TM9f5 does not specify the whitespace, member order, or form of numbers and strings in the resulting text (TM9f5a).
+
 Every failure of `applyPatch` is an `ErrorInfo` with `code` 40000 and `statusCode` 400 (TM9a, TM9b, TM9e).
 
 ---
@@ -162,19 +164,19 @@ ASSERT patched.extras == { "headers": { "h": "w" } }
 
 ---
 
-## TM9f5 — splices operations into JSON text, keeping its formatting
+## TM9f5 — applies operations to JSON text
 
-**Test ID**: `rest/unit/TM9f5/splice-into-json-text-0`
+**Test ID**: `rest/unit/TM9f5/apply-to-json-text-0`
 
 | Spec | Requirement |
 |------|-------------|
-| TM9f5 | For `data` holding JSON text, only the described text changes; whitespace and number text are unchanged |
-| TM9f5a | The value text is the operation's `data` verbatim if its `encoding` is `json`, else the JSON string of its value |
-| TM9f5c | A new member is inserted after the last member's value as `,"name":value`, without whitespace |
-| TM9f5d | A new element is inserted after the last element as `,value`, without whitespace |
-| TM9f5e | `append` inserts the escaped string before the closing quotation mark |
+| TM9f5 | For `data` holding JSON text, the result is JSON text representing the value that applying the operation (TM9f3) to the value of `data` gives |
+| TM9f3d | `set` of an object member adds the member if absent |
+| TM9f3e | `set` with the last reference token `-` adds an element after the last one |
+| TM9f3f | `append` concatenates a string value |
+| TM9f3h | A value with `encoding` `json` is the JSON value its text represents |
 
-Tests that operations on a string holding JSON text produce exactly the expected text.
+Tests that operations on a string holding JSON text give a string holding JSON text with the expected value, whatever the formatting of the original text.
 
 ### Test Steps
 ```pseudo
@@ -194,7 +196,11 @@ patched = Message.applyPatch(message, patch)
 ### Assertions
 ```pseudo
 ASSERT patched.data IS String
-ASSERT patched.data == "{ \"content\" : [ {\"text\":\"Hello \\\"world\\\"\"},\"end\" ], \"n\": 1.0,\"obj\":{ \"spaced\" : 1 } }"
+ASSERT json_parse(patched.data) == {
+  "content": [{ "text": "Hello \"world\"" }, "end"],
+  "n": 1,
+  "obj": { "spaced": 1 }
+}
 ASSERT patched.encoding IS null OR patched.encoding == ""
 ```
 
@@ -226,17 +232,16 @@ ASSERT error.statusCode == 400
 
 ---
 
-## TM9f5f, TM9f5g, TM9f5h — removes members and elements from JSON text
+## TM9f5, TM9f3g — removes members and elements from JSON text
 
-**Test ID**: `rest/unit/TM9f5f/remove-from-json-text-0`
+**Test ID**: `rest/unit/TM9f5/remove-from-json-text-0`
 
 | Spec | Requirement |
 |------|-------------|
-| TM9f5f | A member or element followed by another is deleted up to the start of the next |
-| TM9f5g | The last of several is deleted from the end of the previous value |
-| TM9f5h | The only one is deleted from its start to the end of its value |
+| TM9f5 | For `data` holding JSON text, the result is JSON text representing the value that applying the operation (TM9f3) to the value of `data` gives |
+| TM9f3g | `remove` removes the member from an object, or the element from an array, moving every later element to the index before it |
 
-Tests the three cases of removing from JSON text, on JSON kept outside an Ably message, passed as the message's `data`.
+Tests removing a member or element that is followed by another, that is the last of several, and that is the only one, from JSON text kept outside an Ably message, passed as the message's `data`.
 
 ### Test Steps
 ```pseudo
@@ -255,10 +260,8 @@ patched = Message.applyPatch(message, patch)
 
 ### Assertions
 ```pseudo
-# /a/1: element 2 is followed by 3, so deleted up to it (TM9f5f)
-# /b and then /c: each is followed by another member, so deleted up to it (TM9f5f)
-# /d/only: the only member of "d", so its text is deleted (TM9f5h)
-ASSERT patched.data == "{\"a\":[1,3],\"d\":{}}"
+ASSERT patched.data IS String
+ASSERT json_parse(patched.data) == { "a": [1, 3], "d": {} }
 ```
 
 ### Test Steps (last of several)
@@ -271,17 +274,20 @@ patched2 = Message.applyPatch(message2, patch2)
 
 ### Assertions (last of several)
 ```pseudo
-# TM9f5g: deleted from the end of 1, the previous value
-ASSERT patched2.data == "{\"a\":1}"
+ASSERT patched2.data IS String
+ASSERT json_parse(patched2.data) == { "a": 1 }
 ```
 
 ---
 
-## TM9f5i — escaped member names are matched after unescaping
+## TM9f5, TM9f3a — escaped member names are matched by their value
 
-**Test ID**: `rest/unit/TM9f5i/escaped-member-name-0`
+**Test ID**: `rest/unit/TM9f5/escaped-member-name-0`
 
-**Spec requirement:** TM9f5i — The SDK must compare the name of a member in the JSON text with a reference token after unescaping the JSON string of the name.
+| Spec | Requirement |
+|------|-------------|
+| TM9f5 | Operations apply to the JSON value that the text represents, so a member name is the string its JSON string represents |
+| TM9f3a | Each reference token is unescaped as RFC 6901 section 4 specifies |
 
 Tests that a member whose name is escaped in the JSON text is found by its unescaped name, and that RFC 6901 escapes in the path are unescaped.
 
@@ -300,22 +306,22 @@ patched = Message.applyPatch(message, patch)
 
 ### Assertions
 ```pseudo
-ASSERT patched.data == "{\"a\\u0062\":\"x1\",\"c/d\":\"y2\"}"
+ASSERT patched.data IS String
+ASSERT json_parse(patched.data) == { "ab": "x1", "c/d": "y2" }
 ```
 
 ---
 
-## TM9f5c, TM9f5e — spliced text is escaped as a JSON string
+## TM9f5, TM9f5d — strings written into JSON text are escaped
 
-**Test ID**: `rest/unit/TM9f5e/json-string-escaping-0`
+**Test ID**: `rest/unit/TM9f5/json-string-escaping-0`
 
 | Spec | Requirement |
 |------|-------------|
-| TM9f5c | A new member's name is inserted as a JSON string (TM9f5k) |
-| TM9f5e | `append` inserts the JSON string of its `data`, without the enclosing quotation marks |
-| TM9f5k | Only `"`, `\` and control characters are escaped: control characters as `\b`, `\f`, `\n`, `\r` and `\t` where those apply, and otherwise as lowercase `\u` escapes |
+| TM9f5 | For `data` holding JSON text, the result is JSON text representing the value that applying the operation (TM9f3) to the value of `data` gives |
+| TM9f5d | A string written into the resulting text, including a member name, is written as a JSON string |
 
-Tests that text spliced into JSON text, for both `append` and a new member's name, is escaped exactly as Ably escapes it, so the text is identical to Ably's: `/` and non-ASCII characters are not escaped, and a control character without a short escape gets a lowercase `\u` escape.
+Tests that strings written into JSON text, for both `append` and a new member's name, are escaped so that the text is valid JSON representing the strings exactly, including quotation marks, backslashes and control characters. TM9f5d only says that the SDK should write strings in the form that Ably does, so the test does not check the text itself.
 
 ### Test Steps
 ```pseudo
@@ -333,7 +339,6 @@ patched = Message.applyPatch(message, patch)
 ### Assertions
 ```pseudo
 ASSERT patched.data IS String
-ASSERT patched.data == "{\"t\":\"q\\\"b\\\\n\\nt\\tc\\u0001\\u001f/é<>&\",\"new\\nkey\":\"v\"}"
 ASSERT json_parse(patched.data) == { "t": "q\"b\\n\nt\tc\u0001\u001f/é<>&", "new\nkey": "v" }
 ```
 

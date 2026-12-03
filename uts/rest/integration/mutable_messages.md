@@ -512,9 +512,9 @@ ASSERT patched_msg.data == {
 | Spec | Requirement |
 |------|-------------|
 | RSL15b1 | `patchMessage()` sends a PATCH with `MESSAGE_PATCH` action |
-| TM9f5 | Patching JSON text changes only the described text (the behaviour of Ably that `Message.applyPatch` mirrors) |
+| TM9f5 | Patching JSON text gives JSON text representing the patched value (the behaviour of Ably that `Message.applyPatch` mirrors) |
 
-Tests that when a message's `data` is a string holding JSON text, Ably patches the text and keeps its formatting, giving exactly the text that `Message.applyPatch` is specified to give (see `rest/unit/types/message_apply_patch.md`). The realtime test `realtime/integration/RTL32/patch-json-text-apply-5` checks that the SDK's `applyPatch` gives the same text.
+Tests that when a message's `data` is a string holding JSON text, Ably patches it and stores a string holding JSON text with the value that `Message.applyPatch` is specified to give (see `rest/unit/types/message_apply_patch.md`). The test parses the stored text with the SDK's JSON parser (`json_parse`) and compares the JSON value, not the text. The realtime test `realtime/integration/RTL32/patch-json-text-apply-5` checks that the SDK's `applyPatch` gives the same value.
 
 ### Setup
 ```pseudo
@@ -558,7 +558,11 @@ patched_msg = poll_until_success(
 ### Assertions
 ```pseudo
 ASSERT patched_msg.data IS String
-ASSERT patched_msg.data == "{ \"content\" : [ {\"text\":\"Hello \\\"world\\\"\"},\"end\" ], \"n\": 1.0,\"obj\":{\"spaced\":1} }"
+ASSERT json_parse(patched_msg.data) == {
+  "content": [{ "text": "Hello \"world\"" }, "end"],
+  "n": 1,
+  "obj": { "spaced": 1 }
+}
 ASSERT patched_msg.encoding IS null OR patched_msg.encoding == ""
 ```
 
