@@ -1853,6 +1853,8 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
 - `(BGR2)` The attributes of `BatchPresenceSuccessResult` consist of:
   - `(BGR2a)` `channel` string - the name of the channel
   - `(BGR2b)` `presence` `PresenceMessage[]` - an array containing all members present on the channel
+    - `(BGR2b1)` If the `presence` attribute is not received over the wire, as is the case for a channel with no members present, it must be set to an empty array.
+    - `(BGR2b2)` A per-channel result in the [`RSC24`](#RSC24) response must be treated as a `BatchPresenceFailureResult` if and only if it has an `error` attribute, and as a `BatchPresenceSuccessResult` otherwise. In particular, a result without a `presence` attribute is a `BatchPresenceSuccessResult`.
 
 #### BatchPresenceFailureResult
 
