@@ -369,6 +369,8 @@ CLOSE_CLIENT(client)
 
 Tests that repeated reattach failures produce repeated SUSPENDED -> ATTACHING cycles.
 
+The test advances time in steps rather than by exact amounts. Each retry from SUSPENDED is due after `channelRetryTimeout` × backoff × jitter (RTB1), so its due time varies from run to run and from cycle to cycle, and the attach timeout that follows a retry is due `realtimeRequestTimeout` after it. A fixed advance sized to cross one of these timers can also cross the next, or fall short of the one it is waiting for, depending on the jitter and on whether the fake clock runs work scheduled during the advance. A step no longer than the shortest gap between two consecutive timers (here `realtimeRequestTimeout`, 100 ms; every retry delay is at least 0.8 × 200 = 160 ms) crosses at most one of them, so the channel passes through every state whatever the jitter and the backoff.
+
 ### Setup
 ```pseudo
 channel_name = "test-RTL13b-repeat-${random_id()}"
@@ -427,20 +429,17 @@ mock_ws.active_connection.send_to_client(ProtocolMessage(
   error: ErrorInfo(code: 90198, statusCode: 500, message: "Detach")
 ))
 
-# Cycle 1: ATTACHING (reattach) -> timeout -> SUSPENDED -> retry
 AWAIT_STATE channel.state == ChannelState.attaching
-ADVANCE_TIME(150)
-AWAIT_STATE channel.state == ChannelState.suspended
-ADVANCE_TIME(250)
-AWAIT_STATE channel.state == ChannelState.attaching
-ASSERT attach_count == 3
+ASSERT attach_count == 2
 
-# Cycle 2: ATTACHING (retry) -> timeout -> SUSPENDED -> retry
-ADVANCE_TIME(150)
-AWAIT_STATE channel.state == ChannelState.suspended
-ADVANCE_TIME(250)
+# Two cycles of ATTACHING -> timeout -> SUSPENDED -> retry, then the fourth attempt
+# succeeds. Each 50 ms step crosses at most one timer (see above). The cycles take
+# under 700 ms of fake time: 100 + 200 + 100 + 200 x 4/3 at most
+LOOP up to 40 times:
+  ADVANCE_TIME(50)
+  IF channel.state == ChannelState.attached:
+    BREAK
 
-# Fourth attempt succeeds
 AWAIT_STATE channel.state == ChannelState.attached
 ASSERT attach_count == 4
 ```

@@ -1911,7 +1911,7 @@ CLOSE_CLIENT(client)
 | RTN19a2 | In the case of an RTN15c6 successful resume, the msgSerial of the reattempted ProtocolMessages should remain the same as for the original attempt. |
 | RTN15c6 | A CONNECTED ProtocolMessage with the same connectionId as the current client (and no error property) indicates that the resume attempt was valid. |
 
-Tests that when messages are resent after a successful connection resume, they retain their original msgSerial values.
+Tests that when messages are resent after a successful connection resume, they retain their original msgSerial values. The messages under test carry msgSerials 2 and 3, not 0 and 1, so that this test and `new-serial-failed-resume-1` expect different values: an SDK that never resets the counter fails that test, and one that always resets it fails this one.
 
 ### Setup
 ```pseudo
@@ -1938,6 +1938,14 @@ mock_ws = MockWebSocket(
       mock_ws.send_to_client(ProtocolMessage(
         action: ATTACHED,
         channel: channel_name
+      ))
+    ELSE IF msg.action == MESSAGE AND msg.messages[0].name == "acked":
+      # The two warm-up publishes are ACK'd at once on the first transport
+      mock_ws.send_to_client(ProtocolMessage(
+        action: ACK,
+        msgSerial: msg.msgSerial,
+        count: 1,
+        res: [PublishResult(serials: ["serial-acked"])]
       ))
     ELSE IF msg.action == MESSAGE:
       captured_messages.append({
@@ -1968,7 +1976,13 @@ client.connect()
 AWAIT_STATE client.connection.state == ConnectionState.connected
 AWAIT channel.attach()
 
-# Publish two messages — neither will be ACK'd
+# Publish two messages and let them be ACK'd, so they take msgSerials 0 and 1. The
+# messages under test then carry 2 and 3, which differ from the 0 and 1 that a counter
+# reset (RTN15c7) would give them on resend
+AWAIT channel.publish(name: "acked", data: "data-a")
+AWAIT channel.publish(name: "acked", data: "data-b")
+
+# Publish two more messages — neither will be ACK'd on the first transport
 future1 = channel.publish(name: "msg1", data: "data1")
 future2 = channel.publish(name: "msg2", data: "data2")
 
@@ -1976,6 +1990,8 @@ future2 = channel.publish(name: "msg2", data: "data2")
 first_transport_msgs = filter(captured_messages, (m) => m.connection == 1 AND m.msg.action == MESSAGE)
 original_serial_1 = first_transport_msgs[0].msg.msgSerial
 original_serial_2 = first_transport_msgs[1].msg.msgSerial
+ASSERT original_serial_1 == 2
+ASSERT original_serial_2 == 3
 
 # Disconnect and reconnect (successful resume — same connectionId)
 mock_ws.active_connection.simulate_disconnect()
@@ -2007,7 +2023,7 @@ CLOSE_CLIENT(client)
 | RTN19a2 | In the case of an RTN15c7 failed resume, the message must be assigned a new msgSerial from the SDK's internal counter. |
 | RTN15c7 | CONNECTED ProtocolMessage with a new connectionId and an ErrorInfo in the error field. The internal msgSerial counter should be reset so that the first message published will contain a msgSerial of 0. |
 
-Tests that when messages are resent after a failed connection resume, they are assigned new msgSerial values starting from 0.
+Tests that when messages are resent after a failed connection resume, they are assigned new msgSerial values starting from 0. The messages under test were first sent with msgSerials 2 and 3, so an SDK that keeps the old counter resends them with 2 and 3 and fails.
 
 ### Setup
 ```pseudo
@@ -2042,6 +2058,14 @@ mock_ws = MockWebSocket(
         action: ATTACHED,
         channel: channel_name
       ))
+    ELSE IF msg.action == MESSAGE AND msg.messages[0].name == "acked":
+      # The two warm-up publishes are ACK'd at once on the first transport
+      mock_ws.send_to_client(ProtocolMessage(
+        action: ACK,
+        msgSerial: msg.msgSerial,
+        count: 1,
+        res: [PublishResult(serials: ["serial-acked"])]
+      ))
     ELSE IF msg.action == MESSAGE:
       captured_messages.append({
         msg: msg,
@@ -2071,14 +2095,20 @@ client.connect()
 AWAIT_STATE client.connection.state == ConnectionState.connected
 AWAIT channel.attach()
 
-# Publish two messages with msgSerials 0 and 1 — neither will be ACK'd
+# Publish two messages and let them be ACK'd, so they take msgSerials 0 and 1. The
+# messages under test then carry 2 and 3, which differ from the 0 and 1 that a counter
+# reset (RTN15c7) would give them on resend
+AWAIT channel.publish(name: "acked", data: "data-a")
+AWAIT channel.publish(name: "acked", data: "data-b")
+
+# Publish two more messages, with msgSerials 2 and 3 — neither will be ACK'd on the first transport
 future1 = channel.publish(name: "msg1", data: "data1")
 future2 = channel.publish(name: "msg2", data: "data2")
 
 # Verify original serials
 first_transport_msgs = filter(captured_messages, (m) => m.connection == 1 AND m.msg.action == MESSAGE)
-ASSERT first_transport_msgs[0].msg.msgSerial == 0
-ASSERT first_transport_msgs[1].msg.msgSerial == 1
+ASSERT first_transport_msgs[0].msg.msgSerial == 2
+ASSERT first_transport_msgs[1].msg.msgSerial == 3
 
 # Disconnect and reconnect (failed resume — different connectionId + error)
 mock_ws.active_connection.simulate_disconnect()
@@ -2092,7 +2122,7 @@ result2 = AWAIT future2
 ### Assertions
 ```pseudo
 # Messages resent on second transport should have NEW msgSerials starting from 0
-# (RTN15c7 resets the internal msgSerial counter)
+# (RTN15c7 resets the internal msgSerial counter), not their original 2 and 3
 second_transport_msgs = filter(captured_messages, (m) => m.connection == 2 AND m.msg.action == MESSAGE)
 ASSERT length(second_transport_msgs) == 2
 ASSERT second_transport_msgs[0].msg.msgSerial == 0
