@@ -874,7 +874,7 @@ The threading and/or asynchronous model for each realtime library will vary by l
     - `(RTP2d2)` It must be added to the presence map with the action set to `PRESENT`
     - `(RTP2e)` This clause has been replaced by `RTP2h1`. It was valid up to and including specification version `3.0.0`.
     - `(RTP2f)` This clause has been replaced by `RTP2h2`. It was valid up to and including specification version `3.0.0`.
-  - `(RTP2h)` When a presence message with an action of `LEAVE` arrives, if and only if there is a member with a matching `memberKey` currently in the presence map (and the incoming event satisfies the `RTP2b` newness check against it):
+  - `(RTP2h)` When a presence message with an action of `LEAVE` arrives, if and only if there is a member with a matching `memberKey` currently in the presence map or a `SYNC` is in progress (and the incoming event satisfies the `RTP2b` newness check against the existing member, if any):
     - `(RTP2h1)` If a `SYNC` is not in progress:
       - `(RTP2h1a)` The incoming message must be emitted to `RealtimePresence` subscribers (with an event name set to the stringified form of the `LEAVE` action)
       - `(RTP2h1b)` That member must be deleted from the presence map
@@ -909,7 +909,7 @@ The threading and/or asynchronous model for each realtime library will vary by l
   - `(RTP5b)` If a channel enters the `ATTACHED` state then all queued presence messages will be sent immediately. A presence `SYNC` may be initiated per [`RTP1`](#RTP1)
 - `(RTP16)` Connection state conditions:
   - `(RTP16a)` If the channel is `ATTACHED` then the presence messages are handled per `RTL6c1` and `RTL6c2`. (That is: they should be sent to the connection, to be published immediately if the connection is `CONNECTED`, else if the connection state and `queueMessages` option allows they may be placed in a connection-wide queue to be published once the connection becomes `CONNECTED`, else rejected)
-  - `(RTP16b)` If the channel is `ATTACHING` or `INITIALIZED`, then if `ClientOptions.queueMessages` is `true`, the presence messages should be queued at a channel level, to be handled per `RTP16a` once the channel becomes `ATTACHED`, or failed per [`RTL11`](#RTL11)
+  - `(RTP16b)` If the channel is `ATTACHING` or `INITIALIZED`, then if `ClientOptions.queueMessages` is `true` and the connection state permits an attach (see [`RTL4b`](#RTL4b)), the presence messages should be queued at a channel level, to be handled per `RTP16a` once the channel becomes `ATTACHED`, or failed per [`RTL11`](#RTL11)
   - `(RTP16c)` In any other case the operation should result in an error
 - `(RTP6)` `RealtimePresence#subscribe` function:
   - `(RTP6a)` Subscribe with a single listener argument subscribes a listener to all presence messages
@@ -961,6 +961,9 @@ The threading and/or asynchronous model for each realtime library will vary by l
     - `(RTP11c1)` `waitForSync` (default `true`). When `true`, method will wait until `SYNC` is complete before returning a list of members. When `false`, known set of presence members is returned immediately, which may be incomplete if the `SYNC` is not finished
     - `(RTP11c2)` `clientId` filters members by the provided `clientId`
     - `(RTP11c3)` `connectionId` filters members by the provided `connectionId`
+  - `(RTP11g)` While `get` waits for the `SYNC` to complete per [`RTP11c1`](#RTP11c1), if the channel is in, or enters, the `DETACHED`, `SUSPENDED` or `FAILED` state before the `SYNC` completes, the `get` call must stop waiting and fail. The SDK must check the channel state when the wait begins, since the channel may have changed state after the [`RTP11e`](#RTP11e) procedure completed, as well as on each subsequent channel state change:
+    - `(RTP11g1)` If the channel is `SUSPENDED`, the `get` call must fail with the `ErrorInfo` described in [`RTP11d`](#RTP11d)
+    - `(RTP11g2)` If the channel is `DETACHED` or `FAILED`, the `get` call must fail with an `ErrorInfo` with `code` `90001` and `statusCode` `400`, with a `message` indicating that the presence members could not be retrieved because the channel is in that state, and with `cause` set to the channel's `errorReason`, if any
 - `(RTP12)` `RealtimePresence#history` function:
   - `(RTP12a)` Supports all the same params as `RestPresence#history`
   - `(RTP12c)` Returns a `PaginatedResult` page containing the first page of messages in the `PaginatedResult#items` attribute returned from the history request
