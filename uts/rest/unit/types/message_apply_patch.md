@@ -41,7 +41,7 @@ Every failure of `applyPatch` is an `ErrorInfo` with `statusCode` 400. Its `code
 | TM9f3e | `set` with the last reference token `-` adds an element after the last one |
 | TM9f3d | `set` of an object member adds the member if absent |
 | TM9f3f | `append` concatenates a string value |
-| TM9f3h | A value with `encoding` `json` is the JSON value its text represents |
+| TM9f3h | The value of an operation is its decoded `data` |
 | TM9g1 | Header operations `set` and `remove` change `extras.headers` |
 
 Tests that `applyPatch` applies data and header operations to a message whose `data` is a decoded JSON object.
@@ -174,7 +174,7 @@ ASSERT patched.extras == { "headers": { "h": "w" } }
 | TM9f3d | `set` of an object member adds the member if absent |
 | TM9f3e | `set` with the last reference token `-` adds an element after the last one |
 | TM9f3f | `append` concatenates a string value |
-| TM9f3h | A value with `encoding` `json` is the JSON value its text represents |
+| TM9f3h | The value of an operation is its decoded `data` |
 
 Tests that operations on a string holding JSON text give a string holding JSON text with the expected value, whatever the formatting of the original text.
 
@@ -404,11 +404,11 @@ patched = Message.applyPatch(decode({ "data": "hello" }), set_binary)
 ASSERT patched.data == base64_decode("AQI=")
 ASSERT patched.encoding IS null OR patched.encoding == ""
 
-# TM9f2a — set with another encoding, which is kept
-set_encoded = decode_patch({ "data": [{ "op": "set", "data": "AQI=", "encoding": "cipher+aes-128-cbc/base64" }] })
+# TM9f2a — set with an encoding that could not be decoded (RSL6b), which is kept
+set_encoded = decode_patch({ "data": [{ "op": "set", "data": "AQI=", "encoding": "custom/base64" }] })
 patched = Message.applyPatch(decode({ "data": "hello" }), set_encoded)
 ASSERT patched.data == base64_decode("AQI=")
-ASSERT patched.encoding == "cipher+aes-128-cbc"
+ASSERT patched.encoding == "custom"
 ```
 
 ---
@@ -419,11 +419,11 @@ ASSERT patched.encoding == "cipher+aes-128-cbc"
 
 | Spec | Requirement |
 |------|-------------|
-| TM9f2b | `append` to absent `data` requires the operation's `encoding` to be empty |
+| TM9f2b | `append` to absent `data` requires the operation's `data` to be a string or binary |
 | TM9f2d | Any other `append` without a path, and any `remove` without a path, cannot be applied |
 | TM9e | Each fails with 40013 |
 
-Tests that appending without a path to decoded JSON data, appending a JSON value without a path, and removing without a path, fail.
+Tests that appending without a path to decoded JSON data, appending a JSON value that is not a string without a path, and removing without a path, fail.
 
 ### Test Steps and Assertions
 ```pseudo
@@ -450,8 +450,8 @@ Message.applyPatch(decode({ "data": "text" }), append_binary) FAILS WITH error
 ASSERT error.code == 40013
 ASSERT error.statusCode == 400
 
-# TM9f2b, TM9f2c — the operation's encoding must be empty
-append_json = decode_patch({ "data": [{ "op": "append", "data": "\"x\"", "encoding": "json" }] })
+# TM9f2b, TM9f2c — the operation's data must be a string or binary
+append_json = decode_patch({ "data": [{ "op": "append", "data": "1", "encoding": "json" }] })
 FOR target IN [decode({}), decode({ "data": "text" })]:
   Message.applyPatch(target, append_json) FAILS WITH error
   ASSERT error.code == 40013
@@ -517,7 +517,7 @@ cases = [
   # [data, operation]
   [{ "a": 1 },  { "op": "append", "path": "/a", "data": "x" }],    # TM9f3f: not a string
   [{ "a": [] }, { "op": "append", "path": "/a/-", "data": "x" }],  # TM9f3f: "-"
-  [{ "a": "x" }, { "op": "append", "path": "/a", "data": "\"y\"", "encoding": "json" }],  # TM9f3f: encoding not empty
+  [{ "a": "x" }, { "op": "append", "path": "/a", "data": "1", "encoding": "json" }],  # TM9f3f: data is not a string
   [{ "a": [] }, { "op": "remove", "path": "/a/-" }],               # TM9f3g: "-"
   [{ "a": [] }, { "op": "set", "path": "/a/0", "data": "x" }],     # TM9f3e: no element 0
   [{ "a": [1] }, { "op": "set", "path": "/a/01", "data": "x" }],   # TM9f3e: leading zero is not an index
@@ -527,7 +527,7 @@ cases = [
   [{ "a": 1 },  { "op": "set", "path": "/~2", "data": "x" }],      # TM9f3a: invalid "~" escape
   [{ "a": 1 },  { "op": "remove", "path": "/b" }],                 # TM9f3g: /b does not exist
   [{ "a": 1 },  { "op": "move", "path": "/a" }],                   # TM9f1: unknown op
-  [{ "a": 1 },  { "op": "set", "path": "/a", "data": "x", "encoding": "utf-8" }],  # TM9f1: encoding not json
+  [{ "a": 1 },  { "op": "set", "path": "/a", "data": "x", "encoding": "custom" }],  # TM9f1: encoding not json
   [{ "a": 1 },  { "op": "set", "path": "/a", "data": "AQI=", "encoding": "base64" }]  # TM9f3i: binary value
 ]
 
@@ -548,7 +548,7 @@ Message.applyPatch(not_container, patch) FAILS WITH error
 ASSERT error.code == 40013
 
 # TM9f1 — an encoding other than json cannot be applied to an append to the whole of data either
-append_encoded = decode_patch({ "data": [{ "op": "append", "data": "x", "encoding": "utf-8" }] })
+append_encoded = decode_patch({ "data": [{ "op": "append", "data": "x", "encoding": "custom" }] })
 Message.applyPatch(decode({ "data": "text" }), append_encoded) FAILS WITH error
 ASSERT error.code == 40013
 ASSERT error.statusCode == 400
