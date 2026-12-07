@@ -12,7 +12,7 @@ See `uts/docs/proxy.md` for the full proxy infrastructure specification.
 
 ## Corresponding Unit Tests
 
-- `uts/rest/unit/types/message_patch_types.md` -- MPD4 (operations are left as received)
+- `uts/rest/unit/types/message_patch_types.md` -- MPD4 (operation values are decoded as message data is)
 - `uts/rest/unit/types/message_apply_patch.md` -- TM9f1 (an operation with an unknown `op` cannot be applied)
 
 ## Purpose
@@ -67,7 +67,6 @@ AFTER EACH TEST:
 
 | Spec | Requirement |
 |------|-------------|
-| MPD4 | When decoding a received `Message`, the SDK must leave the `data` and `encoding` of each `MessagePatchDataOperation` of its `patches` as they were received |
 | TM2v | `patches` is decoded on receipt per MPD4 |
 
 **Corresponding unit tests:** `message_patch_types.md` MPD4, `message_apply_patch.md` TM9f1

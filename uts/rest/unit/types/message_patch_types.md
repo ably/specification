@@ -1,6 +1,6 @@
 # Message Patch Type Tests
 
-Spec points: `TM5`, `TM2v`, `MPA1`, `MPA2`, `MPA2a`, `MPA2b`, `MPA2b1`, `MPA2b2`, `MPA2b3`, `MPD2`, `MPD2a`–`MPD2d`, `MPD4`, `MPD4a`, `MPD4c`, `MPD4d`, `MPH2`, `MPH2a`–`MPH2c`, `MPU2`, `MPU2a`, `MPU2b`, `MPP2`, `MPP2a`
+Spec points: `TM5`, `TM2v`, `MPA1`, `MPA2`, `MPA2a`, `MPA2b`, `MPA2b1`, `MPA2b2`, `MPA2b3`, `MPD2`, `MPD2a`–`MPD2d`, `MPD4`, `MPH2`, `MPH2a`–`MPH2c`, `MPU2`, `MPU2a`, `MPU2b`, `MPP2`, `MPP2a`
 
 ## Test Type
 Unit test (no mocking needed — pure type construction, encoding and decoding)
@@ -113,18 +113,15 @@ ASSERT msg.patches.extras.privileged.op == "remove"
 
 ---
 
-## MPD4, MPD4a, MPD4c, MPD4d — operation values are left as received, keeping JSON values as text
+## MPD4 — operation values are decoded as message data is
 
 **Test ID**: `rest/unit/MPD4/patch-values-decoded-0`
 
 | Spec | Requirement |
 |------|-------------|
-| MPD4 | The `data` and `encoding` of each operation are left as received |
-| MPD4a | If the `encoding` is `json`, the JSON text is not decoded: `data` stays as JSON text with `encoding` `json` |
-| MPD4c | If the `encoding` is neither absent nor `json`, the `data` and `encoding` are left as they are, and the `Message` is still decoded |
-| MPD4d | Binary `data`, sent on the JSON protocol as Base64 with the `encoding` `base64`, is decoded to binary |
+| MPD4 | The `data` and `encoding` of each operation are decoded as a message's are (RSL6a, RSL6b) |
 
-Tests that each operation's value is not decoded as a message's `data` is: a JSON value stays as JSON text, a string stays a string, and an unexpected `encoding` is not inverted. Only binary is decoded, as a binary message payload is.
+Tests that each operation's value is decoded as a message's `data` is: JSON values of any type, binary, and chained transforms are decoded, a string stays a string, and a transform that fails is left with the rest of the `encoding`.
 
 ### Test Steps
 ```pseudo
@@ -137,8 +134,8 @@ msg = AWAIT Message.fromEncoded({
       { "op": "set", "path": "/n", "data": "42", "encoding": "json" },
       { "op": "append", "path": "/d", "data": "text" },
       { "op": "append", "data": "AQI=", "encoding": "base64" },
-      { "op": "set", "path": "/c", "data": "x", "encoding": "utf-8" },
-      { "op": "set", "data": "AQI=", "encoding": "cipher+aes-128-cbc/base64" }
+      { "op": "append", "path": "/c", "data": base64_encode(utf8_encode("héllo")), "encoding": "utf-8/base64" },
+      { "op": "set", "path": "/e", "data": "{bad", "encoding": "json" }
     ]
   }
 })
@@ -148,28 +145,28 @@ msg = AWAIT Message.fromEncoded({
 ```pseudo
 ops = msg.patches.data
 
-# MPD4a — JSON values stay as JSON text, whatever their type
-ASSERT ops[0].data == "{\"b\":1}"
-ASSERT ops[0].encoding == "json"
-ASSERT ops[1].data == "42"
-ASSERT ops[1].encoding == "json"
+# MPD4 — JSON values are decoded, whatever their type
+ASSERT ops[0].data == { "b": 1 }
+ASSERT ops[0].encoding IS null OR ops[0].encoding == ""
+ASSERT ops[1].data == 42
+ASSERT ops[1].encoding IS null OR ops[1].encoding == ""
 
 # MPD4 — a string without an encoding is left as it is
 ASSERT ops[2].data == "text"
 ASSERT ops[2].encoding IS null OR ops[2].encoding == ""
 
-# MPD4d — binary is decoded from Base64
+# MPD4 — binary is decoded from Base64
 ASSERT ops[3].data IS Binary
 ASSERT ops[3].data == base64_decode("AQI=")
 ASSERT ops[3].encoding IS null OR ops[3].encoding == ""
 
-# MPD4c — an unexpected encoding is not inverted
-ASSERT ops[4].data == "x"
-ASSERT ops[4].encoding == "utf-8"
+# MPD4 — chained transforms are decoded in reverse order
+ASSERT ops[4].data == "héllo"
+ASSERT ops[4].encoding IS null OR ops[4].encoding == ""
 
-# MPD4d, MPD4c — only base64 is decoded, and the rest of the encoding is kept
-ASSERT ops[5].data == base64_decode("AQI=")
-ASSERT ops[5].encoding == "cipher+aes-128-cbc"
+# MPD4, RSL6b — a transform that fails is left, and the message is still decoded
+ASSERT ops[5].data == "{bad"
+ASSERT ops[5].encoding == "json"
 ```
 
 ---
