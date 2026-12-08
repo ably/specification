@@ -481,7 +481,7 @@ AWAIT client_b.close()
 | RTL32b1 | `patchMessage()` sends a MESSAGE ProtocolMessage with `MESSAGE_PATCH` action |
 | RTL32d | Returns an `UpdateDeleteResult` containing the version serial from the ACK |
 | RTL32f | The `data` of each operation in `patches` is encoded per MPD3 |
-| TM2v, MPD4, MPD4a | A received `MESSAGE_PATCH` carries `patches`, whose operation values are decoded, with JSON values left as JSON text |
+| TM2v, MPD4 | A received `MESSAGE_PATCH` carries `patches`, whose operation values are decoded, including JSON values |
 | TM9 | `Message.applyPatch` applied to the subscriber's copy of the message gives the message that Ably stores |
 
 Tests that a patch sent via a realtime channel is delivered in real-time to a subscriber on a separate connection, with its operations decoded per MPD4, and that applying it to the subscriber's copy of the original message gives the same message that `getMessage()` returns.
@@ -606,15 +606,13 @@ ASSERT ops[0].encoding IS null OR ops[0].encoding == ""
 ASSERT ops[1].op == "set" AND ops[1].path == "/status"
 ASSERT ops[1].data == "done"
 ASSERT ops[1].encoding IS null OR ops[1].encoding == ""
-# MPD4a — JSON values stay as JSON text, with encoding "json"
+# MPD4 — JSON values are decoded
 ASSERT ops[2].op == "set" AND ops[2].path == "/count"
-ASSERT ops[2].data IS String
-ASSERT parse_json(ops[2].data) == 2
-ASSERT ops[2].encoding == "json"
+ASSERT ops[2].data == 2
+ASSERT ops[2].encoding IS null OR ops[2].encoding == ""
 ASSERT ops[3].op == "set" AND ops[3].path == "/content/-"
-ASSERT ops[3].data IS String
-ASSERT parse_json(ops[3].data) == { "text": "world" }
-ASSERT ops[3].encoding == "json"
+ASSERT ops[3].data == { "text": "world" }
+ASSERT ops[3].encoding IS null OR ops[3].encoding == ""
 ASSERT ops[4].op == "remove" AND ops[4].path == "/tmp"
 ASSERT ops[4].data IS null
 
