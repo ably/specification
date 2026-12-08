@@ -1304,7 +1304,7 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
     - `(TM9d2)` `data` and `encoding` - the result of applying the data operations of the patch, per [TM9f](#TM9f)
     - `(TM9d3)` `extras` - the result of applying the extras operations of the patch, per [TM9g](#TM9g)
     - `(TM9d4)` `version` - set to the `version` of the patch
-  - `(TM9e)` If any operation of the patch cannot be applied, as specified by the clauses below, `applyPatch` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400, and must not return a result. The `message` of the `ErrorInfo` should identify the operation that could not be applied, by its index in `patches.data` or `patches.extras.headers`.
+  - `(TM9e)` If any operation of the patch cannot be applied, as specified by the clauses below, `applyPatch` must fail with an `ErrorInfo` with `code` 40038 and `statusCode` 400, and must not return a result. The `message` of the `ErrorInfo` should identify the operation that could not be applied, by its index in `patches.data` or `patches.extras.headers`.
   - `(TM9f)` The SDK must apply the operations of `patches.data` ([MPA2a](#MPA2a)) in order, each to the `data` that results from the previous one, starting with the `data` of the message:
     - `(TM9f1)` An operation whose `op` is not `set`, `append` or `remove` cannot be applied, nor can an operation other than a `set` without a `path` ([TM9f2a](#TM9f2a)) whose `encoding` is not empty, which is the case only if its `data` could not be decoded ([MPD4](#MPD4)).
     - `(TM9f2)` An operation without a `path`, or with an empty `path`, applies to the whole of `data`:
