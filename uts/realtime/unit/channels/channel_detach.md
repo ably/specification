@@ -229,8 +229,8 @@ AWAIT_STATE channel.state == ChannelState.attaching
 
 # Start detach while attaching
 detach_future = channel.detach()
-# Allow any (incorrect) DETACH to be sent
-WAIT(100)
+# Let the client process pending events: any (incorrect) DETACH would be sent by now
+process_pending_events()
 
 # No DETACH is sent while the attach is still pending
 ASSERT length(messages_from_client) == 1
@@ -291,8 +291,9 @@ channel ATTACHED and never SUSPENDED.
 > ATTACH, passing through DETACHING, DETACHED and ATTACHING again. Both are
 > acceptable provided the channel ends ATTACHED, never passes through
 > SUSPENDED, and the last attach resolves. Implementations should suppress
-> unhandled rejection errors from a superseded call. The exact frames and state
-> sequence are asserted only in the implementation-specific tests.
+> unhandled rejection errors from a superseded call. Which of the two frame
+> sequences is sent, and the exact state sequence, are asserted only in
+> the implementation-specific tests.
 
 ### Setup
 ```pseudo
@@ -339,8 +340,8 @@ attach_error_1 = SETTLE(attach_future_1)
 detach_error = SETTLE(detach_future)
 attach_error_2 = SETTLE(attach_future_2)
 
-# Allow any late DETACHED reply to be processed
-WAIT(100)
+# Let the client process any late DETACHED reply
+process_pending_events()
 ```
 
 ### Assertions

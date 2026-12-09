@@ -188,8 +188,8 @@ AWAIT_STATE channel.state == ChannelState.detaching
 
 # Start attach while detaching
 attach_future = channel.attach()
-# Allow any (incorrect) ATTACH to be sent
-WAIT(100)
+# Let the client process pending events: any (incorrect) ATTACH would be sent by now
+process_pending_events()
 
 # No ATTACH is sent while the detach is pending: the only ATTACH so far
 # is the initial one, and the channel is still detaching
