@@ -91,6 +91,7 @@ realtime/
       realtime_authorize_test.md
     channels/
       channel_attach_test.md
+      channel_detach_test.md
       channel_publish_test.md
       ...
     connection/

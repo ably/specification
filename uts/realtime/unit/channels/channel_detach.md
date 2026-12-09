@@ -1,6 +1,6 @@
 # RealtimeChannel Detach Tests
 
-Spec points: `RTL5`, `RTL5a`, `RTL5b`, `RTL5d`, `RTL5e`, `RTL5f`, `RTL5i`, `RTL5j`, `RTL5k`, `RTL5l`
+Spec points: `RTL4h`, `RTL5`, `RTL5a`, `RTL5b`, `RTL5d`, `RTL5e`, `RTL5f`, `RTL5i`, `RTL5j`, `RTL5k`, `RTL5l`
 
 ## Test Type
 Unit test with mocked WebSocket
@@ -213,6 +213,9 @@ install_mock(mock_ws)
 
 client = Realtime(options: ClientOptions(key: "appId.keyId:keySecret", autoConnect: false))
 channel = client.channels.get(channel_name)
+
+state_changes = []
+channel.on().listen((change) => state_changes.append(change))
 ```
 
 ### Test Steps
@@ -226,6 +229,13 @@ AWAIT_STATE channel.state == ChannelState.attaching
 
 # Start detach while attaching
 detach_future = channel.detach()
+# Allow any (incorrect) DETACH to be sent
+WAIT(100)
+
+# No DETACH is sent while the attach is still pending
+ASSERT length(messages_from_client) == 1
+ASSERT messages_from_client[0].action == ATTACH
+ASSERT channel.state == ChannelState.attaching
 
 # Send ATTACHED response - attach completes
 mock_ws.send_to_client(ProtocolMessage(
@@ -245,6 +255,107 @@ ASSERT channel.state == ChannelState.detached
 ASSERT length(messages_from_client) == 2
 ASSERT messages_from_client[0].action == ATTACH
 ASSERT messages_from_client[1].action == DETACH
+ASSERT map(state_changes, (c) => c.current) == [
+  ChannelState.attaching, ChannelState.attached,
+  ChannelState.detaching, ChannelState.detached
+]
+CLOSE_CLIENT(client)
+```
+
+> **Rationale for the no-DETACH-while-attaching assertion:** If the DETACH were
+> sent while the channel is ATTACHING, the server's ATTACHED would arrive while
+> the channel is DETACHING and RTL5k would send a second DETACH, leaving two
+> DETACHED replies in flight. The second could land on a later attach and be
+> mistaken for a server-initiated detach (RTL13b).
+
+---
+
+## RTL5i - Attach, detach, attach while attaching
+
+**Test ID**: `realtime/unit/RTL5i/attach-detach-attach-2`
+
+**Spec requirement:** Operations called while a request is pending are performed
+after the pending request completes (RTL4h, RTL5i). A DETACHED reply to a
+client-requested detach must not later be mistaken for a server-initiated
+DETACHED (RTL13b), which would move the channel to SUSPENDED.
+
+Tests that an attach, detach and attach called in quick succession on a new
+channel, against a server that answers every DETACH with DETACHED, end with the
+channel ATTACHED and never SUSPENDED.
+
+> **Implementation note:** The outcome of the calls is implementation-defined.
+> An implementation that waits for the pending attach before acting on the
+> detach and then finds a later attach requested, may perform no DETACH at all
+> (one ATTACH frame in total) and reject the detach future as superseded. An
+> implementation that queues every call literally may send ATTACH, DETACH,
+> ATTACH, passing through DETACHING, DETACHED and ATTACHING again. Both are
+> acceptable provided the channel ends ATTACHED, never passes through
+> SUSPENDED, and the last attach resolves. Implementations should suppress
+> unhandled rejection errors from a superseded call. The exact frames and state
+> sequence are asserted only in the implementation-specific tests.
+
+### Setup
+```pseudo
+channel_name = "test-RTL5i-interleaved-${random_id()}"
+messages_from_client = []
+
+mock_ws = MockWebSocket(
+  onConnectionAttempt: (conn) => conn.respond_with_success(CONNECTED_MESSAGE),
+  onMessageFromClient: (msg) => {
+    messages_from_client.append(msg)
+    IF msg.action == ATTACH:
+      mock_ws.send_to_client(ProtocolMessage(
+        action: ATTACHED,
+        channel: channel_name
+      ))
+    ELSE IF msg.action == DETACH:
+      # Every DETACH is answered with DETACHED, like the real server
+      mock_ws.send_to_client(ProtocolMessage(
+        action: DETACHED,
+        channel: channel_name
+      ))
+  }
+)
+install_mock(mock_ws)
+
+client = Realtime(options: ClientOptions(key: "appId.keyId:keySecret", autoConnect: false))
+channel = client.channels.get(channel_name)
+
+state_changes = []
+channel.on().listen((change) => state_changes.append(change))
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.connected
+
+# Call all three without awaiting
+attach_future_1 = channel.attach()
+detach_future = channel.detach()
+attach_future_2 = channel.attach()
+
+attach_error_1 = SETTLE(attach_future_1)
+detach_error = SETTLE(detach_future)
+attach_error_2 = SETTLE(attach_future_2)
+
+# Allow any late DETACHED reply to be processed
+WAIT(100)
+```
+
+### Assertions
+```pseudo
+states = map(state_changes, (c) => c.current)
+
+# The last call resolves; attach_error_1 and detach_error are implementation-defined
+ASSERT attach_error_2 IS NULL
+ASSERT channel.state == ChannelState.attached
+ASSERT ChannelState.suspended NOT IN states
+ASSERT ChannelState.failed NOT IN states
+
+# Either one ATTACH and no DETACH, or ATTACH, DETACH, ATTACH
+actions = map(filter(messages_from_client, (m) => m.action == ATTACH OR m.action == DETACH), (m) => m.action)
+ASSERT actions == [ATTACH] OR actions == [ATTACH, DETACH, ATTACH]
 CLOSE_CLIENT(client)
 ```
 

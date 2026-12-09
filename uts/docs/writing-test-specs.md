@@ -661,6 +661,10 @@ In **integration and proxy** specs these timeouts are **wall-clock time** (the t
 real server — see the *Timeout Strategy* section in `docs/integration-testing.md`); in unit specs they may be
 realised with fake/virtual timers.
 
+### Settling a Call
+
+`SETTLE(future)` awaits the future and evaluates to null if it resolved, or to the error if it was rejected. Use it where an implementation may legitimately reject a call (for example one superseded by a later call) and the test must not fail on the rejection.
+
 ## Timer Mocking
 
 Tests verifying timeout behavior should use timer mocking where practical to avoid slow tests.
