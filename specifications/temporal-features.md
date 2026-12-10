@@ -50,7 +50,7 @@ The key words "must", "must not", "required", "shall", "shall not", "should", "s
 - `(TMPF4)` `getAblyErrorDetails(error)` returns the Ably error details for an error caught in workflow code or by a Temporal client:
   - `(TMPF4a)` It must follow the `cause` chain from `error`, and return the first detail of the first application failure whose `type` is `AblyError`.
   - `(TMPF4b)` It must return `null` (`undefined` in JavaScript) if that detail is not an object with a `code` that is an integer or `null` and a `message` that is a string.
-  - `(TMPF4c)` It must return `null` if no error in the chain is an application failure of type `AblyError`.
+  - `(TMPF4c)` It must return `null` (`undefined` in JavaScript) if no error in the chain is an application failure of type `AblyError`.
   - `(TMPF4d)` It must stop following the chain after at most 32 errors, so that a cyclic chain does not loop forever.
   - `(TMPF4e)` It must be available from both the workflow side and the worker side of the integration.
 

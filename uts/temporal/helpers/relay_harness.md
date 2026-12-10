@@ -60,6 +60,8 @@ interface RecordingAdapterLog:
 
 ## Relay workflow tests
 
+The Temporal server caps an activity's timeouts at its workflow's execution timeout, so a test that starts the relay workflow must give it an execution timeout longer than an hour, or none, for TMPRW2 to see the relay's defaults.
+
 The relay workflow and `startAblyRelay` tests run in the workflow harness (`helpers/workflow_harness.md`), with:
 
 - a stub `ably.relay.route` activity, scripted per test with a list of results or failures to return in turn for each route index, which records each input it receives;

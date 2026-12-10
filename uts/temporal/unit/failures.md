@@ -35,6 +35,10 @@ ASSERT worker_side.getAblyErrorDetails IS Function
 
 ---
 
+Where a test asserts `null`, JavaScript's `undefined` is equivalent (TMPF4b, TMPF4c).
+
+---
+
 ## TMPF4a - Details from an activity failure
 
 **Test ID**: `temporal/unit/TMPF4a/activity-failure-cause-0`

@@ -50,7 +50,8 @@ run = AWAIT env.run_workflow(() => {
 
 ### Assertions
 ```pseudo
-ASSERT run.task_failure IS the language's invalid-argument error    # TypeError in JavaScript
+ASSERT run.task_failure IS the language's invalid-argument error    # TypeError in JavaScript, seen in the
+                                                                   # failure's stack trace
 ASSERT run.failure == null
 ASSERT run.calls.length == 0
 ```

@@ -201,7 +201,10 @@ Note: an implementation without fake timers may use real time with a short `hear
 ### Setup
 ```pseudo
 held = []
-{ client } = mock_ably(req => held.append(req))
+fail_all = false
+fail(req) => req.respond_with(500, { "error": { "code": 50000, "statusCode": 500, "message": "x" } })
+# Once the first request fails, the client tries the fallback hosts (RSC15), which fail at once.
+{ client } = mock_ably(req => fail_all ? fail(req) : held.append(req))
 activities = createActivities(client)
 ```
 
@@ -210,7 +213,8 @@ activities = createActivities(client)
 pending = run_activity(activities["ably.channel.status"], { "channel": "chat" })
 poll_until(() => held.length == 1)
 observations.cancel("CANCELLED")
-held[0].respond_with(500, { "error": { "code": 50000, "statusCode": 500, "message": "x" } })
+fail_all = true
+fail(held[0])
 AWAIT pending FAILS WITH failure
 ```
 

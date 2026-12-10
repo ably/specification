@@ -191,7 +191,7 @@ ASSERT failure.type == "AblyError"
 ASSERT failure.nonRetryable == true          # 401, per TMPW4b
 ASSERT log.calls == ["write:0", "abort"]
 ASSERT pool.channels["chat"].released == 1
-FOR line IN observations.log:
+FOR line IN observations.log WHERE line.message STARTS WITH "Ably: ":    # the integration's own lines
   ASSERT toJson(line) DOES NOT CONTAIN "chat"
 ```
 

@@ -309,10 +309,11 @@ ASSERT result.statusCode == 404
 ASSERT result.success == false
 ASSERT result.errorCode == 40400
 ASSERT result.errorMessage == "Not found"
-ASSERT result.items == []
 ASSERT result.links == {}
 ASSERT result.headers IS Object
 ```
+
+Note: `items` holds the error response's body, as the REST client returns it, so the test does not assert it.
 
 ---
 
