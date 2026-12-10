@@ -1042,6 +1042,10 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
   - `(WP6d)` The [`RTN17j`](#RTN17j) Internet connectivity check
 - `(WP7)` If the `WrapperSDKProxyOptions` that were used to create the wrapper SDK proxy client has a non-null `agents` property, then, when the [`RTS3`](#RTS3) `#channels#get` method is called on a wrapper SDK proxy client whose underlying client is a `RealtimeClient`, the wrapper SDK proxy client should behave as if `#get` had been called with a channel options formed by adding an additional `agent` key to the `params` of the passed channel options. The value for this key should be formed using the same algorithm as used to form the `Agent` library identifier in [`RSC7d1`](RSC7d1), using the key-value entries from the `agents` property of the `WrapperSDKProxyOptions` that were used to create the wrapper SDK proxy client, and *no other entries* (i.e. disregard the "this must include at least the ..." from RSC7d1).
 
+### RealtimeChannelPool {#realtime-channel-pool}
+
+Reserved for the realtime channel pool feature specification, see [channel-pool-features](../channel-pool-features). Reserved spec point: `RCP`
+
 ## State conditions and operations
 
 ### `Connection.state` effects on realtime operations {#connection-states-operations}
