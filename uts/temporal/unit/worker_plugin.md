@@ -97,6 +97,8 @@ FOR options IN [{}, { clientOptions: null }, { clientOptions: "key" }, { clientO
 # at it is implementation-specific: for example `endpoint`, `port` and `tls: false` in clientOptions,
 # with fallback hosts that point at the same endpoint.
 server = hanging_http_server()
+# RSA1 refuses Basic auth over a connection without TLS, so an SDK that enforces it authenticates
+# with a token instead, such as `token: "a-token"`, so that the request reaches the server.
 plugin = AblyHttpPlugin(clientOptions: { key: "appId.keyId:keySecret", ...options_for(server), httpRequestTimeout: 60000 })
 activities = configured_activities(plugin)
 ```
@@ -133,13 +135,19 @@ ASSERT server.open_requests == 0            # the request was abandoned
 pool = FakePool()
 FOR options IN [
   { adapters: { events: publishPerEvent() } },
-  { pool: {}, adapters: { events: publishPerEvent() } },
+  { pool: OBJECT_WITHOUT_GET, adapters: { events: publishPerEvent() } },
   { pool: pool },
   { pool: pool, adapters: [] },
   { pool: pool, adapters: { events: "publishPerEvent" } }
 ]:
   AblyRelayPlugin(options) FAILS WITH error
   ASSERT error IS the language's invalid-argument error
+```
+
+`OBJECT_WITHOUT_GET` is an object that has no `get` method: `{}` in JavaScript, but not a Python dict or a
+Java `Map`, which have one. For example `object()` in Python.
+
+```pseudo
 
 plugin = AblyRelayPlugin(pool: pool, adapters: { events: publishPerEvent() })
 ```

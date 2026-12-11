@@ -46,8 +46,8 @@ FOR options IN cases:
 
 ### Assertions
 ```pseudo
-# The message for the second case names the route by its index.
-ASSERT the second case's failure message CONTAINS "route 1"
+# The message for the third case, whose invalid route is routes[1], names the route by its index.
+ASSERT the third case's failure message CONTAINS "route 1"
 ```
 
 ---
