@@ -158,7 +158,17 @@ FUNCTION reconnect_client(harness, i):
   harness.reject.remove(i)
   harness.clients[i].connection.connect()
   AWAIT_STATE harness.clients[i].connection.state == ConnectionState.connected
+
+# The number of reconnects the pool has scheduled (RCP10a) and neither run nor cancelled.
+FUNCTION pending_reconnects(harness):
+  RETURN <the pool's scheduled reconnects; see below>
 ```
+
+The pool's timers are internal to it, so `pending_reconnects` reads them by whatever means the SDK's test
+infrastructure allows: the fake timer facility's pending timers, where the pool schedules through one that
+nothing else in the test uses, or the pool's internal record of its scheduled reconnects. It is the only way
+to observe [RCP6c](../../../specifications/channel-pool-features.md#RCP6c), since a reconnect left scheduled
+after `close` takes no action when it falls due ([RCP10b](../../../specifications/channel-pool-features.md#RCP10b)).
 
 `disconnect_client` awaits the `DISCONNECTED` state directly rather than recording state changes: a client
 whose reconnection attempts are refused stays `DISCONNECTED` until its `disconnectedRetryTimeout`, so the state

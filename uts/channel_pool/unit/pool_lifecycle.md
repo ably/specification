@@ -476,7 +476,14 @@ ASSERT harness.clients[0].connection.state == ConnectionState.closed
 
 **Test ID**: `channel_pool/unit/RCP6c/close-cancels-reconnect-0`
 
-**Spec requirement:** RCP6c — the pool cancels every reconnect it has scheduled, and schedules no more.
+| Spec | Requirement |
+|------|-------------|
+| RCP6c | The pool cancels every reconnect it has scheduled, and schedules no more |
+| RCP10b | A due reconnect takes no action once the pool is not `OPEN` |
+
+A reconnect left scheduled after `close` would take no action when it fell due (RCP10b), so the attempt count
+alone cannot show that it was cancelled. The test also checks the pool's scheduled reconnects directly, with
+`pending_reconnects` (see `pool_harness.md`).
 
 ### Setup
 ```pseudo
@@ -488,14 +495,18 @@ fail_client(harness, 0)
 
 ### Test Steps
 ```pseudo
+pending_before_close = pending_reconnects(harness)
 attempts = harness.attempts.length
 AWAIT harness.pool.close()
+pending_after_close = pending_reconnects(harness)
 ADVANCE_TIME(5000)
 process_pending_events()
 ```
 
 ### Assertions
 ```pseudo
+ASSERT pending_before_close == 1
+ASSERT pending_after_close == 0
 ASSERT harness.attempts.length == attempts
 ```
 
