@@ -432,7 +432,7 @@ mock_http = MockHttpClient(
     captured_requests.push(req)
     req.respond_with(200, [
       { "action": 2, "clientId": "client1", "data": "entered" },
-      { "action": 4, "clientId": "client1", "data": "left" }
+      { "action": 3, "clientId": "client1", "data": "left" }
     ])
   }
 )
@@ -1221,8 +1221,10 @@ channel_name = "test-RSP5g-${random_id()}"
 captured_requests = []
 cipher_key = base64_decode("WUP6u0K7MXI5Zeo0VppPwg==")
 
-# Encrypted data for {"secret":"data"}
-encrypted_data = "HO4cYSP8LybPYBPZPHQOtuD53yrD3YV3NBoTEYBh4U0="
+# Canonical ably-common fixture (test-resources/crypto-data-128.json):
+# the encryption of the JSON object {"example":{"json":"Object"}} under the
+# key above. 48 bytes: 16-byte IV followed by two ciphertext blocks.
+encrypted_data = "HO4cYSP8LybPYBPZPHQOtuD53yrD3YV3NBoTEYBh4U0N1QXHbtkfsDfTspKeLQFt"
 
 mock_http = MockHttpClient(
   onConnectionAttempt: (conn) => conn.respond_with_success(),
@@ -1254,7 +1256,8 @@ result = AWAIT channel.presence.get()
 ### Assertions
 ```pseudo
 ASSERT result.items[0].data IS Object/Map
-# Decryption applied based on cipher+aes-128-cbc encoding
+# Decryption applied based on cipher+aes-128-cbc encoding, then JSON decoding
+ASSERT result.items[0].data["example"]["json"] == "Object"
 ```
 
 ---
@@ -1376,7 +1379,7 @@ mock_http = MockHttpClient(
         headers: { "Link": "</channels/" + channel_name + "/presence/history?page=2>; rel=\"next\"" }
       )
     ELSE:
-      req.respond_with(200, body: [{ "action": 4, "clientId": "c1", "timestamp": 1000 }])
+      req.respond_with(200, body: [{ "action": 3, "clientId": "c1", "timestamp": 1000 }])
   }
 )
 install_mock(mock_http)
@@ -1673,11 +1676,4 @@ ASSERT result.items[3].action == PresenceAction.leave
 ASSERT result.items[4].action == PresenceAction.update
 ```
 
-Note: Action values may vary by SDK. The wire protocol uses:
-- 0 = absent
-- 1 = present
-- 2 = enter
-- 3 = leave (some SDKs use 4)
-- 4 = update (some SDKs use 3)
-
-Verify against your SDK's specific mapping.
+Note: The presence action is encoded on the wire as its enum ordinal, as specified in `specifications/protocol.md` (Presence Message): 0 = absent, 1 = present, 2 = enter, 3 = leave, 4 = update.

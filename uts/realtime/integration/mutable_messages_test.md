@@ -1,6 +1,6 @@
 # Realtime Mutable Messages & Annotations Integration Tests
 
-Spec points: `RTL28`, `RTL31`, `RTL32`, `RTAN1`, `RTAN2`, `RTAN4`
+Spec points: `RTL28`, `RTL31`, `RTL32`, `RTL32f`, `TM2v`, `TM9`, `MPD4`, `RTAN1`, `RTAN2`, `RTAN4`
 
 ## Test Type
 Integration test against Ably sandbox
@@ -18,7 +18,8 @@ End-to-end verification of mutable messages and annotations over realtime
 (WebSocket) connections against the Ably sandbox. These tests complement the REST
 integration tests (`rest/integration/mutable_messages.md`) by verifying:
 
-- Update/delete/append via MESSAGE ProtocolMessage (RTL32) rather than HTTP PATCH (RSL15)
+- Update/delete/append/patch via MESSAGE ProtocolMessage (RTL32) rather than HTTP PATCH (RSL15)
+- Real-time delivery of patches, and that `Message.applyPatch` (TM9) applied to a subscriber's copy gives the message that Ably stores
 - Real-time delivery of mutation events to subscribers
 - Annotation publish/delete via ANNOTATION ProtocolMessage (RTAN1/RTAN2) rather than HTTP POST (RSAN1/RSAN2)
 - Real-time delivery of annotations to subscribers (RTAN4)
@@ -461,6 +462,296 @@ ASSERT received_messages[2].serial == serial
 # Delete
 ASSERT received_messages[3].action == MessageAction.MESSAGE_DELETE
 ASSERT received_messages[3].serial == serial
+```
+
+### Cleanup
+```pseudo
+AWAIT client_a.close()
+AWAIT client_b.close()
+```
+
+---
+
+## RTL32, MPD4, TM9 — Patch a message via realtime, observe and apply on subscriber
+
+**Test ID**: `realtime/integration/RTL32/patch-message-observed-4`
+
+| Spec | Requirement |
+|------|-------------|
+| RTL32b1 | `patchMessage()` sends a MESSAGE ProtocolMessage with `MESSAGE_PATCH` action |
+| RTL32d | Returns an `UpdateDeleteResult` containing the version serial from the ACK |
+| RTL32f | The `data` of each operation in `patches` is encoded per MPD3 |
+| TM2v, MPD4, MPD4a | A received `MESSAGE_PATCH` carries `patches`, whose operation values are decoded, with JSON values left as JSON text |
+| TM9 | `Message.applyPatch` applied to the subscriber's copy of the message gives the message that Ably stores |
+
+Tests that a patch sent via a realtime channel is delivered in real-time to a subscriber on a separate connection, with its operations decoded per MPD4, and that applying it to the subscriber's copy of the original message gives the same message that `getMessage()` returns.
+
+### Setup
+```pseudo
+channel_name = "mutable:rt-patch-" + random_id()
+
+client_a = Realtime(options: ClientOptions(
+  key: api_key,
+  endpoint: "nonprod:sandbox",
+  useBinaryProtocol: PROTOCOL == "msgpack"
+))
+
+client_b = Realtime(options: ClientOptions(
+  key: api_key,
+  endpoint: "nonprod:sandbox",
+  useBinaryProtocol: PROTOCOL == "msgpack"
+))
+
+client_a.connect()
+client_b.connect()
+
+AWAIT_STATE client_a.connection.state == ConnectionState.connected
+  WITH timeout: 10 seconds
+AWAIT_STATE client_b.connection.state == ConnectionState.connected
+  WITH timeout: 10 seconds
+
+channel_a = client_a.channels.get(channel_name)
+channel_b = client_b.channels.get(channel_name)
+
+AWAIT channel_b.attach()
+
+received_messages = []
+channel_b.subscribe((msg) => {
+  received_messages.append(msg)
+})
+
+AWAIT channel_a.attach()
+```
+
+### Test Steps
+```pseudo
+# Publish a message with JSON object data and headers
+AWAIT channel_a.publish(message: Message(
+  name: "patchable",
+  data: { "content": [{ "text": "Hel" }], "status": "draft", "tmp": true },
+  extras: { "headers": { "draft": "true", "author": "a" } }
+))
+
+poll_until(
+  condition: FUNCTION() => received_messages.length >= 1,
+  interval: 200ms,
+  timeout: 10s
+)
+
+original = received_messages[0]
+serial = original.serial
+
+# Patch via realtime
+patch_result = AWAIT channel_a.patchMessage(
+  Message(
+    serial: serial,
+    patches: MessagePatches(
+      data: [
+        MessagePatchDataOperation(op: "append", path: "/content/0/text", data: "lo"),
+        MessagePatchDataOperation(op: "set", path: "/status", data: "done"),
+        MessagePatchDataOperation(op: "set", path: "/count", data: 2),
+        MessagePatchDataOperation(op: "set", path: "/content/-", data: { "text": "world" }),
+        MessagePatchDataOperation(op: "remove", path: "/tmp")
+      ],
+      extras: {
+        "headers": [
+          MessagePatchHeaderOperation(op: "set", key: "status", value: "complete"),
+          MessagePatchHeaderOperation(op: "remove", key: "draft")
+        ]
+      }
+    )
+  ),
+  operation: MessageOperation(description: "patched content")
+)
+
+# Wait for client B to receive the patch
+poll_until(
+  condition: FUNCTION() => received_messages.length >= 2,
+  interval: 200ms,
+  timeout: 10s
+)
+
+patch_msg = received_messages[1]
+
+# Apply the patch to client B's copy of the message
+patched = Message.applyPatch(original, patch_msg)
+
+# Read the message that Ably stores
+stored = poll_until_success(
+  condition: FUNCTION() =>
+    msg = AWAIT channel_b.getMessage(serial)
+    IF msg.version.serial == patch_result.versionSerial:
+      RETURN msg
+    RETURN null
+)
+```
+
+### Assertions
+```pseudo
+ASSERT patch_result IS UpdateDeleteResult
+ASSERT patch_result.versionSerial IS String
+ASSERT patch_result.versionSerial.length > 0
+
+# Client B received the patch, with its operations decoded per MPD4
+ASSERT patch_msg.action == MessageAction.MESSAGE_PATCH
+ASSERT patch_msg.serial == serial
+ASSERT patch_msg.version.serial == patch_result.versionSerial
+ASSERT patch_msg.patches IS MessagePatches
+
+ops = patch_msg.patches.data
+ASSERT ops.length == 5
+ASSERT ops[0].op == "append" AND ops[0].path == "/content/0/text"
+ASSERT ops[0].data == "lo"
+ASSERT ops[0].encoding IS null OR ops[0].encoding == ""
+ASSERT ops[1].op == "set" AND ops[1].path == "/status"
+ASSERT ops[1].data == "done"
+ASSERT ops[1].encoding IS null OR ops[1].encoding == ""
+# MPD4a — JSON values stay as JSON text, with encoding "json"
+ASSERT ops[2].op == "set" AND ops[2].path == "/count"
+ASSERT ops[2].data IS String
+ASSERT parse_json(ops[2].data) == 2
+ASSERT ops[2].encoding == "json"
+ASSERT ops[3].op == "set" AND ops[3].path == "/content/-"
+ASSERT ops[3].data IS String
+ASSERT parse_json(ops[3].data) == { "text": "world" }
+ASSERT ops[3].encoding == "json"
+ASSERT ops[4].op == "remove" AND ops[4].path == "/tmp"
+ASSERT ops[4].data IS null
+
+headers = patch_msg.patches.extras["headers"]
+ASSERT headers.length == 2
+ASSERT headers[0].op == "set" AND headers[0].key == "status" AND headers[0].value == "complete"
+ASSERT headers[1].op == "remove" AND headers[1].key == "draft"
+
+# Applying the patch gives the message that Ably stores
+ASSERT patched.serial == serial
+ASSERT patched.action == MessageAction.MESSAGE_UPDATE
+ASSERT stored.action == MessageAction.MESSAGE_UPDATE
+ASSERT patched.version.serial == stored.version.serial
+ASSERT patched.data == {
+  "content": [{ "text": "Hello" }, { "text": "world" }],
+  "status": "done",
+  "count": 2
+}
+ASSERT stored.data == patched.data
+ASSERT patched.extras["headers"] == { "author": "a", "status": "complete" }
+ASSERT stored.extras["headers"] == patched.extras["headers"]
+```
+
+### Cleanup
+```pseudo
+AWAIT client_a.close()
+AWAIT client_b.close()
+```
+
+---
+
+## RTL32, TM9f5 — Patch applied to JSON text matches the stored value
+
+**Test ID**: `realtime/integration/RTL32/patch-json-text-apply-5`
+
+| Spec | Requirement |
+|------|-------------|
+| RTL32b1 | `patchMessage()` sends a MESSAGE ProtocolMessage with `MESSAGE_PATCH` action |
+| TM9f5 | For `data` holding JSON text, `applyPatch` gives JSON text representing the patched value, so it represents the same value as the text that Ably stores |
+
+Tests that when a subscriber's copy of a message holds JSON text, applying a received patch to it gives JSON text representing the same value as the text that `getMessage()` returns, including escaped strings and a JSON value set by the patch. The test parses both texts with the SDK's JSON parser (`json_parse`) and compares the JSON values, not the text, since TM9f5 does not specify the whitespace, member order, or form of numbers and strings in the resulting text.
+
+### Setup
+```pseudo
+channel_name = "mutable:rt-patch-text-" + random_id()
+
+client_a = Realtime(options: ClientOptions(
+  key: api_key,
+  endpoint: "nonprod:sandbox",
+  useBinaryProtocol: PROTOCOL == "msgpack"
+))
+
+client_b = Realtime(options: ClientOptions(
+  key: api_key,
+  endpoint: "nonprod:sandbox",
+  useBinaryProtocol: PROTOCOL == "msgpack"
+))
+
+client_a.connect()
+client_b.connect()
+
+AWAIT_STATE client_a.connection.state == ConnectionState.connected
+  WITH timeout: 10 seconds
+AWAIT_STATE client_b.connection.state == ConnectionState.connected
+  WITH timeout: 10 seconds
+
+channel_a = client_a.channels.get(channel_name)
+channel_b = client_b.channels.get(channel_name)
+
+AWAIT channel_b.attach()
+
+received_messages = []
+channel_b.subscribe((msg) => {
+  received_messages.append(msg)
+})
+
+AWAIT channel_a.attach()
+```
+
+### Test Steps
+```pseudo
+# A string, not an object: it is sent, stored and delivered as text
+text = "{ \"content\" : [ {\"text\":\"Hel\"} ], \"tmp\": 1, \"n\": 1.0 }"
+AWAIT channel_a.publish(name: "text", data: text)
+
+poll_until(
+  condition: FUNCTION() => received_messages.length >= 1,
+  interval: 200ms,
+  timeout: 10s
+)
+
+original = received_messages[0]
+serial = original.serial
+
+patch_result = AWAIT channel_a.patchMessage(
+  Message(
+    serial: serial,
+    patches: MessagePatches(data: [
+      MessagePatchDataOperation(op: "append", path: "/content/0/text", data: "lo \"world\""),
+      MessagePatchDataOperation(op: "set", path: "/content/-", data: "end"),
+      MessagePatchDataOperation(op: "remove", path: "/tmp"),
+      MessagePatchDataOperation(op: "set", path: "/obj", data: { "spaced": 1 })
+    ])
+  )
+)
+
+poll_until(
+  condition: FUNCTION() => received_messages.length >= 2,
+  interval: 200ms,
+  timeout: 10s
+)
+
+patched = Message.applyPatch(original, received_messages[1])
+
+stored = poll_until_success(
+  condition: FUNCTION() =>
+    msg = AWAIT channel_b.getMessage(serial)
+    IF msg.version.serial == patch_result.versionSerial:
+      RETURN msg
+    RETURN null
+)
+```
+
+### Assertions
+```pseudo
+ASSERT original.data == text
+
+ASSERT patched.data IS String
+ASSERT json_parse(patched.data) == {
+  "content": [{ "text": "Hello \"world\"" }, "end"],
+  "n": 1,
+  "obj": { "spaced": 1 }
+}
+ASSERT patched.encoding IS null OR patched.encoding == ""
+
+ASSERT stored.data IS String
+ASSERT json_parse(stored.data) == json_parse(patched.data)
 ```
 
 ### Cleanup

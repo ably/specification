@@ -43,9 +43,9 @@ ASSERT client.options.idempotentRestPublishing == true
 
 ---
 
-## RSL1k2 - Message ID format when idempotent publishing enabled
+## RSL1k1 - Message ID format when idempotent publishing enabled
 
-**Test ID**: `rest/unit/RSL1k2/message-id-format-0`
+**Test ID**: `rest/unit/RSL1k1/message-id-format-1`
 
 **Spec requirement:** When `idempotentRestPublishing` is enabled, library-generated message IDs must follow the format `<base64>:<serial>` where base64 is a URL-safe base64-encoded random value and serial is a zero-based sequential integer.
 
@@ -53,7 +53,7 @@ Tests that library-generated message IDs follow the `<base64>:<serial>` format.
 
 ### Setup
 ```pseudo
-channel_name = "test-RSL1k2-${random_id()}"
+channel_name = "test-RSL1k1-${random_id()}"
 captured_requests = []
 
 mock_http = MockHttpClient(
@@ -67,6 +67,7 @@ install_mock(mock_http)
 
 client = Rest(options: ClientOptions(
   key: "appId.keyId:keySecret",
+  useBinaryProtocol: false,  # pins JSON so parse_json(request.body) applies
   idempotentRestPublishing: true
 ))
 channel = client.channels.get(channel_name)
@@ -99,9 +100,9 @@ ASSERT parts[1] == "0"
 
 ---
 
-## RSL1k2 - Serial increments for batch publish
+## RSL1k1 - Serial increments for batch publish
 
-**Test ID**: `rest/unit/RSL1k2/serial-increments-batch-1`
+**Test ID**: `rest/unit/RSL1k1/serial-increments-batch-2`
 
 **Spec requirement:** When publishing multiple messages in a batch, all messages must share the same base ID with incrementing serial numbers starting from 0.
 
@@ -109,7 +110,7 @@ Tests that serial numbers increment for each message in a batch.
 
 ### Setup
 ```pseudo
-channel_name = "test-RSL1k2-batch-${random_id()}"
+channel_name = "test-RSL1k1-batch-${random_id()}"
 captured_requests = []
 
 mock_http = MockHttpClient(
@@ -123,6 +124,7 @@ install_mock(mock_http)
 
 client = Rest(options: ClientOptions(
   key: "appId.keyId:keySecret",
+  useBinaryProtocol: false,  # pins JSON so parse_json(request.body) applies
   idempotentRestPublishing: true
 ))
 channel = client.channels.get(channel_name)
@@ -161,9 +163,9 @@ ASSERT serials == [0, 1, 2]
 
 ---
 
-## RSL1k3 - Separate publishes get unique base IDs
+## RSL1k1 - Separate publishes get unique base IDs
 
-**Test ID**: `rest/unit/RSL1k3/unique-base-ids-0`
+**Test ID**: `rest/unit/RSL1k1/unique-base-ids-3`
 
 **Spec requirement:** Each separate publish call must generate a new unique base ID, even for messages published to the same channel.
 
@@ -171,7 +173,7 @@ Tests that separate publish calls generate unique base IDs.
 
 ### Setup
 ```pseudo
-channel_name = "test-RSL1k3-${random_id()}"
+channel_name = "test-RSL1k1-unique-${random_id()}"
 captured_requests = []
 
 mock_http = MockHttpClient(
@@ -185,6 +187,7 @@ install_mock(mock_http)
 
 client = Rest(options: ClientOptions(
   key: "appId.keyId:keySecret",
+  useBinaryProtocol: false,  # pins JSON so parse_json(request.body) applies
   idempotentRestPublishing: true
 ))
 channel = client.channels.get(channel_name)
@@ -210,9 +213,9 @@ ASSERT base1 != base2
 
 ---
 
-## RSL1k3 - No ID generated when idempotent publishing disabled
+## RSL1k1 - No ID generated when idempotent publishing disabled
 
-**Test ID**: `rest/unit/RSL1k3/no-id-when-disabled-1`
+**Test ID**: `rest/unit/RSL1k1/no-id-when-disabled-4`
 
 **Spec requirement:** When `idempotentRestPublishing` is false, the library must not automatically generate message IDs.
 
@@ -220,7 +223,7 @@ Tests that message IDs are not automatically generated when disabled.
 
 ### Setup
 ```pseudo
-channel_name = "test-RSL1k3-disabled-${random_id()}"
+channel_name = "test-RSL1k1-disabled-${random_id()}"
 captured_requests = []
 
 mock_http = MockHttpClient(
@@ -234,6 +237,7 @@ install_mock(mock_http)
 
 client = Rest(options: ClientOptions(
   key: "appId.keyId:keySecret",
+  useBinaryProtocol: false,  # pins JSON so parse_json(request.body) applies
   idempotentRestPublishing: false
 ))
 channel = client.channels.get(channel_name)
@@ -255,7 +259,7 @@ ASSERT "id" NOT IN body
 
 ---
 
-## RSL1k - Client-supplied ID preserved
+## RSL1k2 - Client-supplied ID preserved
 
 **Test ID**: `rest/unit/RSL1k/client-id-preserved-0`
 
@@ -279,6 +283,7 @@ install_mock(mock_http)
 
 client = Rest(options: ClientOptions(
   key: "appId.keyId:keySecret",
+  useBinaryProtocol: false,  # pins JSON so parse_json(request.body) applies
   idempotentRestPublishing: true  # Even with this enabled
 ))
 channel = client.channels.get(channel_name)
@@ -302,9 +307,9 @@ ASSERT body["id"] == "my-custom-id"
 
 ---
 
-## RSL1k2 - Same ID used on retry
+## RSL1k1 - Same ID used on retry
 
-**Test ID**: `rest/unit/RSL1k2/same-id-on-retry-2`
+**Test ID**: `rest/unit/RSL1k1/same-id-on-retry-5`
 
 **Spec requirement:** When a publish request is retried after a failure, the same message ID(s) must be used to ensure idempotent behavior.
 
@@ -312,7 +317,7 @@ Tests that the same message ID is used when retrying after failure.
 
 ### Setup
 ```pseudo
-channel_name = "test-RSL1k2-retry-${random_id()}"
+channel_name = "test-RSL1k1-retry-${random_id()}"
 captured_requests = []
 request_count = 0
 
@@ -334,6 +339,7 @@ install_mock(mock_http)
 
 client = Rest(options: ClientOptions(
   key: "appId.keyId:keySecret",
+  useBinaryProtocol: false,  # pins JSON so parse_json(request.body) applies
   idempotentRestPublishing: true
 ))
 channel = client.channels.get(channel_name)
@@ -357,11 +363,11 @@ ASSERT body1["id"] == body2["id"]
 
 ---
 
-## RSL1k - Mixed client and library IDs in batch
+## RSL1k3 - Mixed client-supplied and absent IDs in batch
 
 **Test ID**: `rest/unit/RSL1k/mixed-ids-in-batch-1`
 
-**Spec requirement:** In a batch publish, messages with client-supplied IDs must be preserved, while messages without IDs receive library-generated IDs using the standard format.
+**Spec requirement:** RSL1k3 - if more than one message is passed to `publish()` and one or more of those messages has a non-empty `id`, then all message ids (present or absent) are preserved on sending the batch. No ids are generated for the id-less messages.
 
 Tests batch publishing with some messages having client IDs and some not.
 
@@ -381,6 +387,7 @@ install_mock(mock_http)
 
 client = Rest(options: ClientOptions(
   key: "appId.keyId:keySecret",
+  useBinaryProtocol: false,  # pins JSON so parse_json(request.body) applies
   idempotentRestPublishing: true
 ))
 channel = client.channels.get(channel_name)
@@ -390,7 +397,7 @@ channel = client.channels.get(channel_name)
 ```pseudo
 messages = [
   Message(id: "client-id-1", name: "event1", data: "data1"),
-  Message(name: "event2", data: "data2"),  # No ID - should be generated
+  Message(name: "event2", data: "data2"),  # No ID - preserved as absent, none generated (RSL1k3)
   Message(id: "client-id-2", name: "event3", data: "data3")
 ]
 AWAIT channel.publish(messages: messages)
@@ -405,6 +412,6 @@ body = parse_json(request.body)
 ASSERT body[0]["id"] == "client-id-1"
 ASSERT body[2]["id"] == "client-id-2"
 
-# Library-generated ID for middle message
-ASSERT body[1]["id"] matches pattern "[A-Za-z0-9_-]+:[0-9]+"
+# RSL1k3: an absent id is preserved as absent
+ASSERT "id" NOT IN body[1]
 ```

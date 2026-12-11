@@ -10,6 +10,7 @@ This guide provides comprehensive guidance for writing portable test specificati
 - Test client-side validation and error handling
 - Token strings are opaque - any arbitrary string works for unit tests
 - No network calls - fast and deterministic
+- **Protocol (JSON vs msgpack):** `useBinaryProtocol` defaults to `true` (TO3f), so a plain-key client sends msgpack request bodies. A spec that reads the request body — e.g. `body = parse_json(request.body)` — or otherwise makes assertions that depend on the encoding (a stringified `data`, an `encoding` value, base64 for binary payloads) must pin the protocol on the client under test. Set `useBinaryProtocol: false` in `ClientOptions` to derive against JSON; see `rest/unit/encoding/message_encoding.md` for the pattern in both directions. A spec that does not pin `useBinaryProtocol` is to be derived against JSON.
 
 ### Integration Tests (Ably Sandbox)
 - Run against `https://sandbox.realtime.ably-nonprod.net`
@@ -135,7 +136,7 @@ mock_http = MockHttpClient(
   onConnectionAttempt: (conn) => conn.respond_with_success(),
   onRequest: (req) => {
     captured_request = req
-    req.respond_with(200, {"time": 1234567890000})
+    req.respond_with(200, [1234567890000])
   }
 )
 install_mock(mock_http)
@@ -212,7 +213,7 @@ connection.respond_with_success()
 # Wait for and handle request
 request = AWAIT mock_http.await_request()
 ASSERT request.headers["X-Ably-Version"] IS NOT null
-request.respond_with(200, {"time": 1234567890000})
+request.respond_with(200, [1234567890000])
 
 # Complete operation
 result = AWAIT request_future
@@ -590,6 +591,8 @@ ASSERT request.url.path CONTAINS "/channels/"
 ### Serialization and Deserialization
 
 Use `toJson()` and `fromJson()` as the portable pseudocode names for serializing to and deserializing from wire format. These are language-agnostic — implementations will map them to the appropriate mechanism (e.g., `toMap()`/`fromMap()` in Dart, `toJSON()`/`fromJSON()` in JavaScript, `to_dict()`/`from_dict()` in Python).
+
+A `toJson()` assertion is made against the wire body, and `fromJson()` consumes the wire body. Assert fields using their wire encoding, not a language model's representation — for example, presence and message actions are asserted as their enum ordinal (e.g. `2` for `ENTER`), not the string name.
 
 ```pseudo
 # Serializing to wire format
@@ -1034,7 +1037,7 @@ onRequest: (req) => {
 ```pseudo
 onRequest: (req) => {
   IF req.url.path CONTAINS "/time":
-    req.respond_with(200, {"time": ...})
+    req.respond_with(200, [...])
   ELSE IF req.url.path CONTAINS "/channels":
     req.respond_with(200, [...])
 }
@@ -1144,8 +1147,8 @@ rest/
       message_encoding.md     # RSL4, RSL5, RSL6
     types/
       message_types.md        # TM2, TM3, TM4
-      error_types.md          # TI1-5
-      token_types.md          # TD1-5, TK1-6, TE1-6
+      error_types.md          # TI1, TI2, TI4
+      token_types.md          # TD1-7, TK1, TK2a-e, TE1-6
       options_types.md        # TO3, AO2
       paginated_result.md     # TG1-5
   integration/

@@ -1,6 +1,6 @@
 # Auth.authorize() Tests
 
-Spec points: `RSA10`, `RSA10a`, `RSA10b`, `RSA10e`, `RSA10g`, `RSA10h`, `RSA10i`, `RSA10j`, `RSA10k`, `RSA10l`
+Spec points: `RSA10`, `RSA10a`, `RSA10b`, `RSA10e`, `RSA10g`, `RSA10i`, `RSA10j`, `RSA10k`, `RSA16c`
 
 ## Test Type
 Unit test with mocked HTTP client and/or mocked authCallback
@@ -111,9 +111,9 @@ ASSERT params.ttl == 7200000
 
 ---
 
-## RSA10e - authorize() saves tokenParams for reuse
+## RSA10g - authorize() saves tokenParams for reuse
 
-**Test ID**: `rest/unit/RSA10e/authorize-saves-params-0`
+**Test ID**: `rest/unit/RSA10g/authorize-saves-params-0`
 
 **Spec requirement:** `tokenParams` provided to `authorize()` are saved and reused on subsequent token requests.
 
@@ -166,9 +166,9 @@ ASSERT callback_invocations[1].ttl == 3600000
 
 ---
 
-## RSA10g - authorize() updates Auth.tokenDetails
+## RSA16c - authorize() updates Auth.tokenDetails
 
-**Test ID**: `rest/unit/RSA10g/authorize-updates-token-details-0`
+**Test ID**: `rest/unit/RSA16c/authorize-updates-token-details-0`
 
 **Spec requirement:** After `authorize()`, `auth.tokenDetails` reflects the new token.
 
@@ -209,13 +209,13 @@ ASSERT client.auth.tokenDetails == result  # Same object
 
 ---
 
-## RSA10h - authorize() with authOptions replaces defaults
+## RSA10e - authorize() obtains the token via authOptions
 
-**Test ID**: `rest/unit/RSA10h/authorize-replaces-auth-options-0`
+**Test ID**: `rest/unit/RSA10e/authorize-replaces-auth-options-0`
 
-**Spec requirement:** `authOptions` in `authorize()` replaces stored auth options.
+**Spec requirement:** When the `authOptions` passed to `authorize()` contain a way of obtaining a token (here an `authCallback`), that is used to obtain the new token in place of the stored one.
 
-Tests that `authOptions` in `authorize()` replaces stored auth options.
+Tests that an `authCallback` passed in `authOptions` is used to obtain the token instead of the one configured on the constructor.
 
 ### Setup
 ```pseudo
@@ -258,13 +258,13 @@ ASSERT new_callback_called == true
 
 ---
 
-## RSA10i - authorize() preserves key from constructor
+## RSA10j - authorize() authOptions argument supersedes stored key
 
-**Test ID**: `rest/unit/RSA10i/authorize-preserves-key-0`
+**Test ID**: `rest/unit/RSA10j/authorize-supersedes-authoptions-key-0`
 
-**Spec requirement:** The API key from `ClientOptions` is preserved even when `authOptions` are provided.
+**Spec requirement:** Per `RSA8e`/`RSA10j`, an `AuthOptions` argument passed to `authorize()` supersedes the stored `AuthOptions` in their entirety rather than being merged with them. `AuthOptions#key` is one such attribute, so a `key` configured on the constructor is discarded when the `AuthOptions` argument omits one, leaving the client with no key.
 
-Tests that the API key from `ClientOptions` is preserved even when `authOptions` are provided.
+Tests that an `AuthOptions` argument to `authorize()` replaces the stored auth options wholesale, so the constructor key does not survive, and a subsequent operation that has no other means of authenticating fails with `40101`.
 
 ### Setup
 ```pseudo
@@ -275,7 +275,6 @@ mock_http = MockHttpClient(
   onRequest: (req) => {
     captured_requests.append(req)
     IF req.path matches "/keys/.*/requestToken":
-      # Initial token request using key
       req.respond_with(200, {
         "token": "token-via-key",
         "expires": now() + 3600000,
@@ -292,29 +291,35 @@ client = Rest(options: ClientOptions(key: "appId.keyId:keySecret"))
 
 ### Test Steps
 ```pseudo
-# Call authorize with new authUrl but no key
+# Supersede the stored AuthOptions with an argument that carries an authUrl but no key.
+# Per RSA8e/RSA10j the stored AuthOptions (including the constructor key) are replaced
+# wholesale, so the client no longer holds a key.
 AWAIT client.auth.authorize(
   authOptions: AuthOptions(
     authUrl: "https://new-auth.example.com/token"
   )
 )
 
-# The key should still be available for signing
-# Implementation can still use key for requestToken
+# A further authorize() with an empty AuthOptions argument again supersedes the stored
+# options, leaving no key, no authUrl and no authCallback: no means of authenticating remains.
+AWAIT client.auth.authorize(
+  authOptions: AuthOptions()
+) FAILS WITH error
 ```
 
 ### Assertions
 ```pseudo
-# Key from constructor should be preserved (not cleared)
-# Exact assertion depends on whether auth.key is exposed
-# Verify by checking that key-based operations still work
+# The constructor key was superseded, so the final authorize() has no key to sign a
+# token request with and no other credentials: it fails with 40101 ("No key specified").
+ASSERT error.code == 40101
+ASSERT error.statusCode == 401
 ```
 
 ---
 
-## RSA10j - authorize() when already authorized
+## RSA10a - authorize() when already authorized
 
-**Test ID**: `rest/unit/RSA10j/authorize-replaces-existing-token-0`
+**Test ID**: `rest/unit/RSA10a/authorize-replaces-existing-token-1`
 
 **Spec requirement:** Calling `authorize()` when a valid token exists obtains a new token.
 
@@ -376,7 +381,7 @@ mock_http = MockHttpClient(
     captured_requests.append(req)
     IF req.url.path == "/time":
       # Time query
-      req.respond_with(200, { "time": 1234567890000 })
+      req.respond_with(200, [1234567890000])
     ELSE:
       # Token request
       req.respond_with(200, {
@@ -406,9 +411,9 @@ ASSERT time_request IS NOT null
 
 ---
 
-## RSA10l - authorize() error handling
+## RSA10i - authorize() error handling
 
-**Test ID**: `rest/unit/RSA10l/authorize-error-propagated-0`
+**Test ID**: `rest/unit/RSA10i/authorize-error-propagated-0`
 
 **Spec requirement:** Errors during authorization are properly propagated to the caller.
 

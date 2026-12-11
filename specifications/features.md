@@ -361,15 +361,20 @@ Support for the deprecated client options `environment`, `restHost`, `realtimeHo
     - `(RSL14a1)` In languages where method overloading is supported, the first argument should also accept a `Message` object (which must contain a populated `serial` field)
   - `(RSL14b)` The SDK must send a GET request to the endpoint `/channels/{channelName}/messages/{serial}/versions`
   - `(RSL14c)` Returns a `PaginatedResult<Message>`
-- `(RSL15)` `RestChannel#updateMessage`, `RestChannel#deleteMessage`, and `RestChannel#appendMessage` functions:
+- `(RSL15)` `RestChannel#updateMessage`, `RestChannel#deleteMessage`, `RestChannel#appendMessage`, and `RestChannel#patchMessage` functions:
   - `(RSL15a)` Take a first argument of a `Message` object (which must contain a populated `serial` field), an optional second argument of a `MessageOperation` object, and an optional third argument of `Dict<string, stringifiable>` publish params
   - `(RSL15b)` The SDK must send a PATCH to `/channels/{channelName}/messages/{serial}`. The request body is a `Message` object (encoded per [RSL4](#RSL4)) with whatever fields were in the user-supplied `Message`, in addition to:
-    - `(RSL15b1)` `action` - set to `MESSAGE_UPDATE` for `updateMessage()`, `MESSAGE_DELETE` for `deleteMessage()`, and `MESSAGE_APPEND` for `appendMessage()`.
+    - `(RSL15b1)` `action` - set to `MESSAGE_UPDATE` for `updateMessage()`, `MESSAGE_DELETE` for `deleteMessage()`, `MESSAGE_APPEND` for `appendMessage()`, and `MESSAGE_PATCH` for `patchMessage()`.
     - `(RSL15b7)` `version` - set to the `MessageOperation` object if provided.
   - `(RSL15f)` Any params provided in the third argument must be sent in the querystring, with values stringified
   - `(RSL15c)` The SDK must not mutate the user-supplied `Message` object.
   - `(RSL15d)` The request body must be encoded to the appropriate format per `RSC8`.
   - `(RSL15e)` On success, returns an `UpdateDeleteResult` object. The API response body will contain a superset of the fields of a `UpdateDeleteResult`. Indicates an error if the operation was not successful.
+  - `(RSL15g)` The `data` value of each operation in the `patches` field ([TM2v](#TM2v)) of the request body must be encoded per [MPD3](#MPD3).
+  - `(RSL15h)` If the channel has a `cipher` channel option ([RSL5a](#RSL5a), [TB2b](#TB2b)), `patchMessage()` must not send the request, and must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400. This does not apply to `updateMessage()`, `deleteMessage()` or `appendMessage()`.
+- `(RSL16)` `RestChannel#object` attribute:
+  - `(RSL16a)` Returns the `RestObject` object for this channel [RSO1](../objects-features#RSO1)
+  - `(RSL16b)` It is a programmer error to access this property without first providing the `Objects` plugin ([PC5](#PC5)) in the client options. This programmer error should be handled in an idiomatic fashion; if this means accessing the property should throw an error, then the error should be an `ErrorInfo` with `statusCode` 400 and `code` 40019.
 
 ### Plugins
 
@@ -377,7 +382,9 @@ Support for the deprecated client options `environment`, `restHost`, `realtimeHo
 - `(PC2)` No generic plugin interface is specified, and therefore there is no common API exposed by all plugins. However, for type-safety, the opaque interface `Plugin` should be used in strongly-typed languages as the type of the `ClientOptions.plugins` collection as per [TO3o](#TO3o).
 - `(PC3)` A plugin provided with the `PluginType` enum key value of `vcdiff` should be capable of decoding "vcdiff"-encoded messages. It must implement the `VCDiffDecoder` interface and the client library must be able to use it by casting it to this interface.
   - `(PC3a)` The base argument of the `VCDiffDecoder.decode` method should receive the stored base payload of the last message on a channel as specified by [RTL19](#RTL19). If the base payload is a string it should be encoded to binary using UTF-8 before being passed as base argument of the `VCDiffDecoder.decode` method.
-- `(PC5)` A plugin provided with the `PluginType` enum key value of `LiveObjects` should provide the [RealtimeObject](../objects-features#RTO23) feature functionality for realtime channels ([RTL27](#RTL27)). The plugin object itself is not expected to provide a public API. The type of the plugin object, and how it enables the Objects feature for a realtime channel, are left for individual implementations to decide.
+- `(PC5)` A plugin provided with the `PluginType` enum key value of `LiveObjects` should provide the capabilities described in the subclauses below. The plugin object itself is not expected to provide a public API. The type of the plugin object, and how it enables these features for a channel, are left for individual implementations to decide.
+  - `(PC5a)` the [RealtimeObject](../objects-features#RTO23) feature functionality for realtime channels ([RTL27](#RTL27))
+  - `(PC5b)` the [RestObject](../objects-features#RSO1) feature functionality for REST channels ([RSL16](#RSL16))
 - `(PC4)` A client library is allowed to accept plugins other than those specified in this specification, through the use of additional `ClientOptions.plugins` keys defined by that library. The library is responsible for defining the interface of these plugins, and for making sure that these keys do not clash with the keys defined in this specification.
 
 ### PluginType {#plugin-type}
@@ -444,6 +451,10 @@ Support for the deprecated client options `environment`, `restHost`, `realtimeHo
   - `(RSAN3b)` Sends a GET request to the endpoint `/channels/{channelName}/messages/{messageSerial}/annotations`, where `messageSerial` is the identifier specified in the first argument, and any `params` are sent in the querystring
   - `(RSAN3c)` Returns a `PaginatedResult<Annotation>` page containing the first page of decoded `Annotation` objects in the `PaginatedResult#items` attribute
 
+### RestObject {#rest-object}
+
+Reserved for `RestObject` feature specification, see [objects-features](../objects-features). Reserved spec point: `RSO`
+
 ### Forwards compatibility {#rest-compatibility}
 
 - `(RSF1)` The library must apply the [robustness principle](https://en.wikipedia.org/wiki/Robustness_principle) in its processing of requests and responses with the Ably system. In particular, deserialization of Messages and related types, and associated enums, must be tolerant to unrecognised attributes or enum values. Such unrecognised values must be ignored.
@@ -460,7 +471,7 @@ The threading and/or asynchronous model for each realtime library will vary by l
 
 - `(RTC12)` Has the same constructors as `RestClient`, as defined in [RSC1](#RSC1)
 - `(RTC1)` Supports all the same `ClientOptions` as the `RestClient` in addition to:
-  - `(RTC1a)` `echoMessages` boolean is true by default. If false, it prevents messages originating from this connection being echoed back on the same connection; see [RTN2b](#RTN2b).
+  - `(RTC1a)` `echoMessages` boolean is true by default. If false, it prevents messages originating from this connection being echoed back on the same connection; see [RTN2h](#RTN2h).
   - `(RTC1b)` `autoConnect` boolean is true by default. If true, as soon as the client library is instantiated, it will connect to Ably. If false, the client library will wait for an explicit `Connection#connect` to be called before connecting
   - `(RTC1c)` `recover` string, when set, will attempt to recover the connection state of a previous connection
   - `(RTC1d)` This clause has been deleted as of specification version 4.0.0.
@@ -506,7 +517,8 @@ The threading and/or asynchronous model for each realtime library will vary by l
 - `(RTN1)` `Connection` connects to the Ably service using a [websocket](https://ably.com/topic/websockets) connection. The [ably-js library](https://github.com/ably/ably-js) supports additional transports such as Comet and XHR streaming; however non-browser client libraries typically use only a websocket transport
 - `(RTN2)` The default host used for realtime [websocket](https://ably.com/topic/websockets) connections is the [`REC1`](#REC1) primary domain and the following query string params should be used when opening a new connection:
   - `(RTN2a)` `format` should be `msgpack` (default) or `json`
-  - `(RTN2b)` `echo` should be `true` if the `echoMessages` client option is true; else it should be `false`, which will prevent messages published by the client being echoed back
+  - `(RTN2b)` This clause has been replaced by [`RTN2h`](#RTN2h) as of specification version 4.0.0.
+  - `(RTN2h)` If the `echoMessages` client option is `false` then `echo` should be `false`; this prevents messages published by the client being echoed back
   - `(RTN2d)` `clientId` contains the provided `clientId` option of `ClientOptions`, unless `clientId` is `null`
   - `(RTN2e)` Depending on the authentication scheme, either `accessToken` contains the token string, or `key` contains the API key
   - `(RTN2f)` The API version param `v` must be included in all connections to Ably endpoints. The value to be sent is defined by [`CSV2`](#CSV2).
@@ -671,7 +683,11 @@ The threading and/or asynchronous model for each realtime library will vary by l
   - `(RTS3c)` Accessing an existing `RealtimeChannel` with options in the form `Channels#get(channel, options)` will update the options on the channel and then return the existing `RealtimeChannel` object. (Note that this is soft-deprecated and may be removed in a future release, so should not be implemented in new client libraries. The supported way to update a set of `ChannelOptions` is `RealtimeChannel#setOptions`)
     - `(RTS3c1)` If a new set of `ChannelOptions` is supplied to `Channels#get` that would trigger a reattachment of the channel if supplied to `RealtimeChannel#setOptions` per [`RTL16a`](#RTL16a), it must raise an error, informing the user that they must use `RealtimeChannel#setOptions` instead
 - `(RTS4)` `Channels#release` function:
-  - `(RTS4a)` Detaches the channel and then releases the channel resource i.e. it's deleted and can then be garbage collected
+  - `(RTS4a)` This clause has been deleted as of specification version 6.3.0 and is replaced by [`RTS4b`](#RTS4b), [`RTS4c`](#RTS4c) and [`RTS4d`](#RTS4d).
+  - `(RTS4b)` An SDK that implemented `RTS4a` in a version released before specification version 6.3.0 may continue to implement `RTS4a` in place of [`RTS4e`](#RTS4e) until its next major version, but must log a deprecation warning each time `release()` is called for a channel whose state is not `INITIALIZED`, `DETACHED` or `FAILED`. The warning should state that releasing a channel in that state is deprecated and will be an error in the next major version, and that the user should call `RealtimeChannel#detach` and wait for it to complete before calling `release()`.
+  - `(RTS4c)` Takes one argument, the channel name. If there is no channel with that name in the collection, `release()` must return without error.
+  - `(RTS4d)` If the channel's state is `INITIALIZED`, `DETACHED` or `FAILED`, the SDK must remove the channel from the collection before `release()` returns, so that it can be garbage collected.
+  - `(RTS4e)` If the channel's state is anything else, `release()` must raise an `ErrorInfo` with `code` 90011 and `statusCode` 400, and take no other action.
 - `(RTS5)` `Channels#getDerived` function:
   - `(RTS5a)` Takes `RealtimeChannel` name and `DeriveOptions` object as argument, to create a derived channel. `ChannelOptions` can be provided as an optional third argument.
     - `(RTS5a1)` The provided derive option (e.g filter, which is the only supported derive options at the moment) should be synthesized to the channel as \[filter=`<base64 encoded JMESPath string>`{=html}\]channelName.
@@ -718,6 +734,7 @@ The threading and/or asynchronous model for each realtime library will vary by l
     - `(RTL4k1)` If any channel parameters are requested (which may be through the `params` field of the `ATTACH` message or some other way opaque to the client library), the `ATTACHED` (and any subsequent `ATTACHED` s) will include a `params` property (also a `Dict<String, String>`) containing the subset of those params that the server has recognised and validated. This should be exposed as a read-only `params` field of the `RealtimeChannel` (or a `getParams()` method where that is more idiomatic). An `ATTACHED` message with no `params` property must be treated as equivalent to a `params` of `{}` (that is, `RealtimeChannel.params` should be set to the empty dict)
   - `(RTL4l)` If the user has specified a `modes` array in the `ChannelOptions` ([`TB2d`](#TB2d)), it must be encoded as a bitfield per [`TR3`](#TR3) and set as the `flags` field of the `ATTACH` `ProtocolMessage`. (For the avoidance of doubt, when multiple different spec items require flags to be set in the `ATTACH`, the final `flags` field should be the bitwise OR of them all)
   - `(RTL4m)` On receipt of an `ATTACHED`, the client library should decode the `flags` into an array of `ChannelMode` s (that is, the same format as `ChannelOptions.modes`) and expose it as a read-only `modes` field of the `RealtimeChannel` (or a `getModes()` method where that is more idiomatic). This should only contain `ChannelMode` s: it should not contain flags which are not modes (see [`TB2d`](#TB2d))
+    - `(RTL4m1)` Where more than one `ChannelMode` corresponds to the same flag, the `modes` array must contain only the variant that [`TR3`](#TR3) marks as preferred. For example, the flag shared by [`TR3s`](#TR3s) `SUBSCRIBE` and [`TR3u`](#TR3u) `MESSAGE_SUBSCRIBE` must be decoded as `MESSAGE_SUBSCRIBE`
 - `(RTL5)` `RealtimeChannel#detach` function:
   - `(RTL5a)` If the channel state is `INITIALIZED` or `DETACHED` nothing is done
   - `(RTL5i)` If the channel is in a pending state `DETACHING` or `ATTACHING`, do the detach operation after the completion of the pending request
@@ -826,14 +843,16 @@ The threading and/or asynchronous model for each realtime library will vary by l
 - `(RTL29)` This clause has been replaced by [`RTL32`](#RTL32) as of specification version 5.0.0.
 - `(RTL30)` This clause has been replaced by [`RTL32`](#RTL32) as of specification version 5.0.0.
 - `(RTL31)` `RealtimeChannel#getMessageVersions` function: same as `RestChannel#getMessageVersions`
-- `(RTL32)` `RealtimeChannel#updateMessage`, `RealtimeChannel#deleteMessage`, and `RealtimeChannel#appendMessage` functions:
+- `(RTL32)` `RealtimeChannel#updateMessage`, `RealtimeChannel#deleteMessage`, `RealtimeChannel#appendMessage`, and `RealtimeChannel#patchMessage` functions:
   - `(RTL32a)` Take a first argument of a `Message` object (which must contain a populated `serial` field), an optional second argument of a `MessageOperation` object, and an optional third argument of `Dict<string, stringifiable>` publish params
   - `(RTL32b)` The SDK must send a `MESSAGE` `ProtocolMessage` to Ably, containing a single `Message` populated with whatever fields were in the user-supplied `Message`, in addition to:
-    - `(RTL32b1)` `action` - set to `MESSAGE_UPDATE` for `updateMessage()`, `MESSAGE_DELETE` for `deleteMessage()`, and `MESSAGE_APPEND` for `appendMessage()`
+    - `(RTL32b1)` `action` - set to `MESSAGE_UPDATE` for `updateMessage()`, `MESSAGE_DELETE` for `deleteMessage()`, `MESSAGE_APPEND` for `appendMessage()`, and `MESSAGE_PATCH` for `patchMessage()`
     - `(RTL32b2)` `version` - set to the `MessageOperation` object if provided.
   - `(RTL32e)` Any params provided in the third argument must be sent in the `TR4q` `ProtocolMessage.params` field, as a `Dict<String, String>` (that is, with the values of the provided dict stringified per `RTC1f`)
   - `(RTL32c)` The SDK must not mutate the user-supplied `Message` object.
   - `(RTL32d)` On success, returns an `UpdateDeleteResult` object containing the version serial of the published update, obtained from the first element of the `serials` array of the [TR4s](#TR4s) `res` field of the `ACK`. Indicates an error if the operation was not successful.
+  - `(RTL32f)` The `data` value of each operation in the `patches` field ([TM2v](#TM2v)) of the `Message` must be encoded per [MPD3](#MPD3).
+  - `(RTL32g)` If the channel has a `cipher` channel option ([TB2b](#TB2b)), `patchMessage()` must not send a `ProtocolMessage`, and must fail as specified by [RSL15h](#RSL15h).
 - `(RTL33)` *Ensure-active-channel* internal procedure. When invoked, the SDK must inspect the current state of the `RealtimeChannel` (see [RTL2](#RTL2)) and proceed as follows:
   - `(RTL33a)` If the channel is in the `ATTACHED` or `SUSPENDED` state, the procedure completes immediately without performing any attach.
   - `(RTL33b)` If the channel is in the `INITIALIZED`, `DETACHED`, `DETACHING`, or `ATTACHING` state, perform an implicit attach per [RTL4](#RTL4) and wait for it to complete
@@ -1213,7 +1232,7 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
 #### Message
 
 - `(TM1)` A `Message` represents an individual message to be sent or received via the Ably Realtime service.
-- `(TM5)` `Message` `Action` enum has the following values in order from zero: `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `META`, `MESSAGE_SUMMARY`, `MESSAGE_APPEND`
+- `(TM5)` `Message` `Action` enum has the following values in order from zero: `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `META`, `MESSAGE_SUMMARY`, `MESSAGE_APPEND`, `MESSAGE_PATCH`
 - `(TM2)` The attributes available in a `Message` are:
   - `(TM2a)` `id` string - unique ID for this message. This attribute is always populated for messages received over REST. For messages received over Realtime, if the message does not contain an `id`, it should be set to `protocolMsgId:index`, where `protocolMsgId` is the id of the `ProtocolMessage` encapsulating it, and `index` is the index of the message inside the `messages` array of the `ProtocolMessage`
   - `(TM2b)` `clientId` string
@@ -1242,6 +1261,7 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
     - `(TM2s4)` `description` - string
     - `(TM2s5)` `metadata` - Dict\<String, string\> - used to contain any arbitrary key value pairs of type string.
   - `(TM2u)` `annotations` - an object of type `MessageAnnotations`. If not set on the wire, the SDK must set it to an empty `MessageAnnotations` object.
+  - `(TM2v)` `patches` `MessagePatches` (optional) - the changes that a message whose `action` is `MESSAGE_PATCH` makes to the message identified by its `serial`. The user populates it on the `Message` passed to `RestChannel#patchMessage` ([RSL15](#RSL15)) or `RealtimeChannel#patchMessage` ([RTL32](#RTL32)). It is decoded on receipt per [MPD4](#MPD4).
 - `(TM4)` `Message` has constructors `constructor(name: String?, data: Data?)` and `constructor(name: String?, data: Data?, clientId: String?)`.
 - `(TM3)` `fromEncoded` and `fromEncodedArray` are alternative constructors that take an (already deserialized) `Message`-like object (or array of such objects), and optionally a `channelOptions`, and return a `Message` (or array of such `Messages`) that's decoded and decrypted as specified in `RSL6`, using the cipher in the `channelOptions` if the message is encrypted, with any residual transforms (ones that the library cannot decode or decrypt) left in the `encoding` property per `RSL6b`. This is intended for users receiving messages other than from a REST or Realtime channel (for example, from a queue), to avoid them having to parse the `encoding` string themselves.
 - `(TM6)` The size of the `Message` for [TO3l8](#TO3l8) is calculated as follows:
@@ -1275,6 +1295,44 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
 - `(TM8)` The attributes available in a `MessageAnnotations` object are:
   - `(TM8a)` `summary` `Dict<string, JsonObject>` - an object whose keys are annotation types, and the values are aggregated summaries for that annotation type. A missing `summary` field on the wire indicates an empty summary, equivalent to an object with no keys. The SDK must initialize this object if not present.
     - `(TM8a1)` A given annotation type has a fixed summary structure, and the currently-used structured are documented for the user's use in api-docstrings. But the sdk MUST be able to cope with structures and aggregation types that have it does not yet know about or have explicit support for, hence the loose (JsonObject) type.
+- `(TM9)` `Message.applyPatch` is a static function that takes a `Message` (the _message_: a `MESSAGE_CREATE` or `MESSAGE_UPDATE` received from Ably, or the result of an earlier call to `applyPatch`) and a `Message` whose `action` is `MESSAGE_PATCH` (the _patch_), and returns a new `Message` that represents the message with the patch applied.
+  - `(TM9a)` If the `action` of the patch is not `MESSAGE_PATCH`, `applyPatch` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+  - `(TM9b)` If the `serial` of the patch is not equal to the `serial` of the message, `applyPatch` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+  - `(TM9c)` The SDK must not mutate the message, nor any value that it holds, such as a JSON-encodable object or array in its `data` or its `extras`. The returned `Message` may share with the message any value that the patch does not change.
+  - `(TM9d)` The returned `Message` must have the same attribute values as the message, except for the following:
+    - `(TM9d1)` `action` - set to `MESSAGE_UPDATE`
+    - `(TM9d2)` `data` and `encoding` - the result of applying the data operations of the patch, per [TM9f](#TM9f)
+    - `(TM9d3)` `extras` - the result of applying the extras operations of the patch, per [TM9g](#TM9g)
+    - `(TM9d4)` `version` - set to the `version` of the patch
+  - `(TM9e)` If any operation of the patch cannot be applied, as specified by the clauses below, `applyPatch` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400, and must not return a result. The `message` of the `ErrorInfo` should identify the operation that could not be applied, by its index in `patches.data` or `patches.extras.headers`.
+  - `(TM9f)` The SDK must apply the operations of `patches.data` ([MPA2a](#MPA2a)) in order, each to the `data` that results from the previous one, starting with the `data` of the message:
+    - `(TM9f1)` An operation whose `op` is not `set`, `append` or `remove` cannot be applied, nor can an operation other than a `set` without a `path` ([TM9f2a](#TM9f2a)) whose `encoding` is neither absent nor `json` ([MPD2d](#MPD2d), [MPD4c](#MPD4c)).
+    - `(TM9f2)` An operation without a `path`, or with an empty `path`, applies to the whole of `data`:
+      - `(TM9f2a)` `set` replaces `data`. If the `encoding` of the operation is `json`, the resulting `data` is the JSON value that the operation's JSON text represents, which can be any JSON value, including a number, string, boolean or `null`, and the resulting `encoding` is empty. Otherwise, the resulting `data` and `encoding` are the `data` and `encoding` of the operation, whatever they are.
+      - `(TM9f2b)` `append`, if `data` is absent, and the `data` of the operation is a string or binary and the `encoding` of the operation is empty, sets `data` to the `data` of the operation. The resulting `encoding` is empty.
+      - `(TM9f2c)` `append`, if `data` and the `data` of the operation are both strings or both binary, and both the `encoding` of the message and the `encoding` of the operation are empty, sets `data` to their concatenation. The resulting `encoding` is empty.
+      - `(TM9f2d)` Any other `append`, and any `remove`, cannot be applied.
+    - `(TM9f3)` An operation with a non-empty `path` applies to a value inside `data`, which must be a JSON object or array, held either as a JSON-encodable object or array, or as a string holding JSON text whose top-level value is an object or array. If `data` is anything else, including binary, the operation cannot be applied. The `encoding` is unchanged.
+      - `(TM9f3a)` The `path` is a JSON Pointer, as defined by [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901). If it does not start with `/`, or it contains a `~` that is not followed by `0` or `1`, the operation cannot be applied. Each reference token is unescaped as RFC 6901 section 4 specifies.
+      - `(TM9f3b)` Every reference token but the last must reference an existing value, starting from the top-level value: a member of an object, by its name, or an element of an array, by an index that is a sequence of decimal digits without leading zeros (as RFC 6901 section 4 specifies) and less than the length of the array. Otherwise, the operation cannot be applied.
+      - `(TM9f3c)` The value that every reference token but the last references (the _parent_), or the top-level value if there is only one reference token, must be an object or an array. Otherwise, the operation cannot be applied.
+      - `(TM9f3d)` `set`, if the parent is an object, sets the member named by the last reference token to the value of the operation ([TM9f3h](#TM9f3h)), adding the member if the object does not have it.
+      - `(TM9f3e)` `set`, if the parent is an array, and the last reference token is `-`, adds the value of the operation as a new element after the last one. If the last reference token is an index of an existing element, `set` replaces that element with the value of the operation. Otherwise, the operation cannot be applied.
+      - `(TM9f3f)` `append` requires that the last reference token references an existing value that is a string, and that the `data` of the operation is a string and the `encoding` of the operation is empty; it replaces the value with the concatenation of the value and the `data` of the operation. Otherwise, including if the last reference token is `-`, the operation cannot be applied.
+      - `(TM9f3g)` `remove` requires that the last reference token references an existing value; it removes the member from an object, or the element from an array, moving every later element to the index before it. Otherwise, including if the last reference token is `-`, the operation cannot be applied.
+      - `(TM9f3h)` The value of an operation is: the JSON value that its `data` represents, if its `encoding` is `json`; and otherwise its `data`.
+      - `(TM9f3i)` An operation whose `data` is binary cannot be applied.
+    - `(TM9f4)` If `data` is a JSON-encodable object or array, the result of an operation with a `path` must be a JSON-encodable object or array, as described by [TM9f3](#TM9f3). The SDK must add or set a member named by a reference token as an ordinary member of the object.
+    - `(TM9f5)` If `data` is a string holding JSON text, the result of an operation with a `path` must be a string holding JSON text that represents the JSON value that results from applying the operation, as described by [TM9f3](#TM9f3), to the JSON value that `data` represents. The SDK may produce this text by any means, such as by parsing `data`, applying the operation to the parsed value, and serialising the result, or by editing the text of `data` in place.
+      - `(TM9f5a)` The resulting text need not preserve the whitespace of `data`, the order of the members of its objects, or the form in which it writes a number or a string, as long as it represents the same JSON value.
+      - `(TM9f5b)` If an object has more than one member with the name that a reference token references, which of them the reference token references, and which of them the resulting text keeps, is undefined: Ably references the first, and an SDK may do the same or follow its JSON parser's handling of duplicate names.
+      - `(TM9f5c)` If the SDK finds that the JSON text is not valid JSON, the operation cannot be applied.
+      - `(TM9f5d)` The SDK should write every string that it writes into the resulting text, including a member name, as its _JSON string_. The JSON string of a string is the string enclosed in quotation marks (`"`), with every character written as itself, except that: `"` and `\` are each preceded by `\`; U+0008, U+000C, U+000A, U+000D and U+0009 are written as `\b`, `\f`, `\n`, `\r` and `\t`; and every other character below U+0020 is written as `\u` followed by the four hexadecimal digits of its code point, in lowercase. No other character is escaped, including `/` and non-ASCII characters. This is one of the forms that [RFC 8259 section 7](https://www.rfc-editor.org/rfc/rfc8259#section-7) allows, the one in which Ably writes strings, and the one in which ECMAScript's `JSON.stringify` writes a string without unpaired surrogates.
+  - `(TM9g)` After the data operations, the SDK must apply the operations of `patches.extras` ([MPA2b](#MPA2b)) to the `extras` of the message:
+    - `(TM9g1)` The operations of `patches.extras.headers`, in order: `set` sets the member of `extras.headers` named by its `key` to its `value`, adding `extras` and `extras.headers` if they are absent. `remove` deletes the member of `extras.headers` named by its `key`, and cannot be applied if `extras.headers` does not have it. An operation whose `op` is neither cannot be applied.
+    - `(TM9g2)` The operation `patches.extras.userClaim`, if present: `set` sets `extras.userClaim` to its `value`, adding `extras` if it is absent. `remove` deletes `extras.userClaim`, if present. An operation whose `op` is neither cannot be applied.
+    - `(TM9g3)` The operation `patches.extras.privileged`, if present: `remove` deletes `extras.privileged`, if present. An operation whose `op` is not `remove` cannot be applied.
+    - `(TM9g4)` If deleting `extras.userClaim` per [TM9g2](#TM9g2), or `extras.privileged` per [TM9g3](#TM9g3), leaves `extras` with no members, the returned `Message` must have no `extras`.
 
 #### DeltaExtras
 
@@ -1282,6 +1340,57 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
 - `(DE2)` `DeltaExtras` has the following attributes:
 - `(DE2a)` `from` string - the ID of the base message the delta was generated from
 - `(DE2b)` `format` string -- the delta format; currently only "vcdiff" is allowed
+
+#### MessagePatches
+
+- `(MPA1)` `MessagePatches` describes the changes that a message whose `action` is `MESSAGE_PATCH` makes to a message: values inside its JSON `data`, and individual fields of its `extras`. They are applied to a copy of the message by `Message.applyPatch` ([TM9](#TM9)).
+- `(MPA2)` The attributes of `MessagePatches` consist of:
+  - `(MPA2a)` `data` array of `MessagePatchDataOperation` (optional) - operations that change the message's `data`, applied in order
+  - `(MPA2b)` `extras` object (optional) - operations that change fields of the message's `extras`, with the following attributes:
+    - `(MPA2b1)` `headers` array of `MessagePatchHeaderOperation` (optional) - operations that change the message's `extras.headers`, applied in order
+    - `(MPA2b2)` `userClaim` `MessagePatchUserClaimOperation` (optional) - an operation that sets or removes the message's `extras.userClaim`. Only Ably sets it.
+    - `(MPA2b3)` `privileged` `MessagePatchPrivilegedOperation` (optional) - an operation that removes the message's `extras.privileged`. Only Ably sets it.
+
+#### MessagePatchDataOperation
+
+- `(MPD1)` `MessagePatchDataOperation` describes an operation that changes a message's `data`, or a value inside it.
+- `(MPD2)` The attributes of `MessagePatchDataOperation` consist of:
+  - `(MPD2a)` `op` string - the operation: `set`, `append` or `remove`
+  - `(MPD2b)` `path` string (optional) - a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) to a value inside `data`. Without a `path`, the operation applies to the whole of `data`.
+  - `(MPD2c)` `data` string, binary, or any JSON-encodable value, including a number, boolean or `null` (optional) - the value that the operation uses. It is binary only for an operation without a `path`, which appends to or sets the whole of `data`.
+  - `(MPD2d)` `encoding` string (optional) - either absent or `json`, except that a received `set` without a `path` can carry any `encoding` that a message's `data` can ([TM9f2a](#TM9f2a)). A string `data` with the `encoding` `json` holds JSON text.
+- `(MPD3)` When sending a `MessagePatches` ([RSL15g](#RSL15g), [RTL32f](#RTL32f)), the SDK must encode the `data` of each `MessagePatchDataOperation` as follows, and must not mutate the user-supplied operation:
+  - `(MPD3a)` A string is sent unchanged, as a string, and the `encoding` is unchanged.
+  - `(MPD3b)` The `encoding` of each operation supplied by the user is either absent or `json`. If it is neither, or the `data` of the operation is binary and the operation has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400.
+  - `(MPD3c)` Any other value that is not binary, including a number, boolean or `null`, is stringified as JSON, sent as a string (a MessagePack string when using MessagePack), and the `encoding` is set to `json`. Unlike [RSL4c3](#RSL4c3) and [RSL4d3](#RSL4d3), this applies to every JSON value, not only objects and arrays.
+  - `(MPD3d)` An operation without `data`, such as a `remove`, is sent without `data` or `encoding`.
+  - `(MPD3e)` Binary `data` is encoded as a binary message payload is ([RSL4c1](#RSL4c1), [RSL4d1](#RSL4d1)): as MessagePack binary when using MessagePack, and when using JSON as a Base64 string with the `encoding` set to `base64`.
+- `(MPD4)` When decoding a received `Message` ([RSL6](#RSL6), [TM3](#TM3)), the SDK must leave the `data` and `encoding` of each `MessagePatchDataOperation` of its `patches` as they were received, other than decoding binary `data` per [MPD4d](#MPD4d): Ably sends `data` as a string, with an `encoding` that is either absent or `json` ([MPD2d](#MPD2d)), or as binary. In particular:
+  - `(MPD4a)` If the `encoding` is `json`, the SDK must not decode the JSON text: the `data` must be left as a string holding the JSON text, and the `encoding` must be `json`.
+  - `(MPD4b)` A JSON value is left as text so that `Message.applyPatch` may insert it into JSON text without re-serialising it ([TM9f5](#TM9f5)), and so that the user can parse it into the type of the value that it changes.
+  - `(MPD4c)` The SDK must not apply the decryption rules of [RSL5](#RSL5), nor the delta decoding rules of [RTL19](#RTL19) and [RTL20](#RTL20), to the `data` of an operation, and must not use it as the base payload for delta decoding. Other than per [MPD4d](#MPD4d), if the `data` is not a string, or the `encoding` is neither absent nor `json`, the SDK must leave both as they are, and must not fail to decode the `Message`.
+  - `(MPD4d)` Binary `data` is decoded as a binary message payload is: MessagePack binary is left as binary, and when using JSON, a string whose `encoding` ends with `base64` is decoded from Base64 to binary, and `base64` removed from the end of the `encoding`. Only a `set` without a `path` can leave an `encoding` other than `json` once `base64` is removed ([TM9f2a](#TM9f2a)).
+
+#### MessagePatchHeaderOperation
+
+- `(MPH1)` `MessagePatchHeaderOperation` describes an operation that changes a header in a message's `extras.headers`.
+- `(MPH2)` The attributes of `MessagePatchHeaderOperation` consist of:
+  - `(MPH2a)` `op` string - the operation: `set` or `remove`
+  - `(MPH2b)` `key` string - the name of the header
+  - `(MPH2c)` `value` string, number or boolean (optional) - the new value of the header, for `set`
+
+#### MessagePatchUserClaimOperation
+
+- `(MPU1)` `MessagePatchUserClaimOperation` describes an operation that sets or removes a message's `extras.userClaim`.
+- `(MPU2)` The attributes of `MessagePatchUserClaimOperation` consist of:
+  - `(MPU2a)` `op` string - the operation: `set` or `remove`
+  - `(MPU2b)` `value` string (optional) - the claim, for `set`
+
+#### MessagePatchPrivilegedOperation
+
+- `(MPP1)` `MessagePatchPrivilegedOperation` describes an operation that removes a message's `extras.privileged`.
+- `(MPP2)` The attributes of `MessagePatchPrivilegedOperation` consist of:
+  - `(MPP2a)` `op` string - the operation, which is `remove`
 
 #### PresenceMessage
 
@@ -1530,12 +1639,12 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
 - `(OD1)` An `ObjectData` represents a value in an object on a channel
 - `(OD2)` The attributes available in an `ObjectData` are listed below. Of the value fields - `boolean`, `bytes`, `number`, `string` and `json` - at most one must be set at a time:
   - `(OD2a)` `objectId` string - a reference to another object
-  - `(OD2b)` `encoding` string - may be set by the client library to indicate that value in `string` field have an encoding
+  - `(OD2b)` This clause has been deleted as of specification version 6.4.0.
   - `(OD2c)` `boolean` boolean - a primitive boolean leaf value in the object graph
   - `(OD2d)` `bytes` binary \| string - a primitive binary leaf value in the object graph. It is sent to and received from the server as a Base64-encoded string when using the JSON protocol
   - `(OD2e)` `number` number - a primitive number leaf value in the object graph
   - `(OD2f)` `string` string - a primitive string leaf value in the object graph
-  - `(OD2g)` `json` JsonObject \| JsonArray - a primitive JSON leaf value (an object or array) in the object graph. It is sent to and received from the server as a JSON-encoded string when using the JSON protocol
+  - `(OD2g)` `json` JsonObject \| JsonArray - a primitive JSON leaf value (an object or array) in the object graph. It is sent to and received from the server as a JSON-encoded string, with both the JSON and MessagePack protocols
 - `(OD3)` The size of the `ObjectData` is calculated as follows:
   - `(OD3a)` The size is the sum of the sizes of the `boolean`, `bytes`, `number`, `string`, and `json` properties
   - `(OD3b)` If set, the size of a `boolean` property is 1
@@ -1546,27 +1655,27 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
   - `(OD3f)` The size of a `null` or omitted property is zero
 - `(OD4)` `ObjectData` encoding:
   - `(OD4a)` Payloads must be booleans, binary, numbers, strings, or JSON-encodable objects or arrays. Any other data type must not be permitted and result in an error with code 40013
-  - `(OD4b)` `ObjectData.encoding` must be left unset unless specified otherwise by the payload encoding procedure in [OD4c](#OD4c) and [OD4d](#OD4d)
+  - `(OD4b)` This clause has been deleted as of specification version 6.4.0.
   - `(OD4c)` When the MessagePack protocol is used:
     - `(OD4c1)` A boolean payload is encoded as a MessagePack boolean type, and the result is set on the `ObjectData.boolean` attribute
     - `(OD4c2)` A binary payload is encoded as a MessagePack binary type, and the result is set on the `ObjectData.bytes` attribute
     - `(OD4c3)` A number payload is encoded as a MessagePack float64 type, and the result is set on the `ObjectData.number` attribute
     - `(OD4c4)` A string payload is encoded as a MessagePack string type, and the result is set on the `ObjectData.string` attribute
-    - `(OD4c5)` A payload consisting of a JSON-encodable object or array is stringified as a JSON object or array, encoded as a MessagePack string type, and the result is set on the `ObjectData.string` attribute. The `ObjectData.encoding` attribute is then set to "json"
+    - `(OD4c5)` A payload consisting of a JSON-encodable object or array is stringified as a JSON object or array, encoded as a MessagePack string type, and the result is set on the `ObjectData.json` attribute
   - `(OD4d)` When the JSON protocol is used:
     - `(OD4d1)` A boolean payload is represented as a JSON boolean and set on the `ObjectData.boolean` attribute
     - `(OD4d2)` A binary payload is Base64-encoded and represented as a JSON string; the result is set on the `ObjectData.bytes` attribute
     - `(OD4d3)` A number payload is represented as a JSON number and set on the `ObjectData.number` attribute
     - `(OD4d4)` A string payload is represented as a JSON string and set on the `ObjectData.string` attribute
-    - `(OD4d5)` A payload consisting of a JSON-encodable object or array is stringified as a JSON object or array, represented as a JSON string and the result is set on the `ObjectData.string` attribute. The `ObjectData.encoding` attribute is then set to "json"
+    - `(OD4d5)` A payload consisting of a JSON-encodable object or array is stringified as a JSON object or array, represented as a JSON string and the result is set on the `ObjectData.json` attribute
 - `(OD5)` `ObjectData` decoding:
   - `(OD5a)` When the MessagePack protocol is used:
     - `(OD5a1)` The payloads in `ObjectData.boolean`, `ObjectData.bytes`, `ObjectData.number`, and `ObjectData.string` are decoded as their corresponding MessagePack types
-    - `(OD5a2)` If `ObjectData.encoding` is set to "json", the `ObjectData.string` content is decoded by parsing the string as JSON
+    - `(OD5a2)` The `ObjectData.json` payload is decoded as a MessagePack string type, and the result is parsed as JSON
   - `(OD5b)` When the JSON protocol is used:
     - `(OD5b1)` The payloads in `ObjectData.boolean`, `ObjectData.number`, and `ObjectData.string` are decoded as their corresponding JSON types
     - `(OD5b2)` The `ObjectData.bytes` payload is Base64-decoded into a binary value
-    - `(OD5b3)` If `ObjectData.encoding` is set to "json", the `ObjectData.string` content is decoded by parsing the string as JSON
+    - `(OD5b3)` The `ObjectData.json` payload is decoded as a JSON string, and the result is parsed as JSON
 
 #### Annotation
 
@@ -2270,6 +2379,7 @@ Each type, method, and attribute is labelled with the name of one or more clause
     class RestChannel: // RSL*
       name: String // RSL9
       presence: RestPresence // RSL3
+      object: RestObject // RSL16
       history(
         start: Time, // RSL2b1
         end: Time api-default now(), // RSL2b1
@@ -2287,6 +2397,7 @@ Each type, method, and attribute is labelled with the name of one or more clause
       deleteMessage(Message, operation?: MessageOperation, params?: Dict<String, Stringifiable>) => io UpdateDeleteResult // RSL13
       getMessageVersions(serial: String, params?: Dict<String, Stringifiable>) => io PaginatedResult<Message> // RSL14
       appendMessage(Message, operation?: MessageOperation, params?: Dict<String, Stringifiable>) => io UpdateDeleteResult // RSL15
+      patchMessage(Message, operation?: MessageOperation, params?: Dict<String, Stringifiable>) => io UpdateDeleteResult // RSL15
 
       // Only on platforms that support receiving push notifications:
       push: PushChannel // RSH7
@@ -2329,6 +2440,7 @@ Each type, method, and attribute is labelled with the name of one or more clause
       deleteMessage(Message, operation?: MessageOperation, params?: Dict<String, Stringifiable>) => io UpdateDeleteResult // RTL30
       getMessageVersions(serial: String, params?: Dict<String, Stringifiable>) => io PaginatedResult<Message> // RTL31
       appendMessage(Message, operation?: MessageOperation, params?: Dict<String, Stringifiable>) => io UpdateDeleteResult // RTL32
+      patchMessage(Message, operation?: MessageOperation, params?: Dict<String, Stringifiable>) => io UpdateDeleteResult // RTL32
 
     class MessageFilter: // MFI*
       isRef: bool // MFI2a
@@ -2504,6 +2616,7 @@ Each type, method, and attribute is labelled with the name of one or more clause
       META // TM5
       MESSAGE_SUMMARY // TM5
       MESSAGE_APPEND // TM5
+      MESSAGE_PATCH // TM5
 
     enum ObjectOperationAction: // OOP2, internal
       MAP_CREATE // OOP2
@@ -2543,6 +2656,7 @@ Each type, method, and attribute is labelled with the name of one or more clause
       +summaryMultipleV1(JsonObject) -> Dict<string, SummaryClientIdCounts> // TM7b3
       +summaryFlagV1(JsonObject) -> SummaryClientIdList // TM7b4
       +summaryTotalV1(JsonObject) -> SummaryTotal // TM7b5
+      +applyPatch(message: Message, patch: Message) -> Message // TM9
       clientId: String? // TM2b
       connectionId: String? // TM2c
       connectionKey: String? // TM2h
@@ -2556,6 +2670,33 @@ Each type, method, and attribute is labelled with the name of one or more clause
       serial: string? // TM2r
       version: MessageVersion // TM2s
       annotations: MessageAnnotations // TM2u
+      patches: MessagePatches? // TM2v
+
+    class MessagePatches: // MPA*
+      data: [MessagePatchDataOperation]? // MPA2a
+      extras: { // MPA2b
+        headers: [MessagePatchHeaderOperation]? // MPA2b1
+        userClaim: MessagePatchUserClaimOperation? // MPA2b2
+        privileged: MessagePatchPrivilegedOperation? // MPA2b3
+      }?
+
+    class MessagePatchDataOperation: // MPD*
+      op: String // MPD2a
+      path: String? // MPD2b
+      data: (String | Binary | JsonValue)? // MPD2c
+      encoding: String? // MPD2d
+
+    class MessagePatchHeaderOperation: // MPH*
+      op: String // MPH2a
+      key: String // MPH2b
+      value: (String | Number | Boolean)? // MPH2c
+
+    class MessagePatchUserClaimOperation: // MPU*
+      op: String // MPU2a
+      value: String? // MPU2b
+
+    class MessagePatchPrivilegedOperation: // MPP*
+      op: String // MPP2a
 
     class PresenceMessage // TP*
       +fromEncoded(JsonObject, ChannelOptions?) -> PresenceMessage // TP4
@@ -2648,7 +2789,6 @@ Each type, method, and attribute is labelled with the name of one or more clause
 
     class ObjectData // OD*, internal
       objectId: String? // OD2a
-      encoding: String? // OD2b
       boolean: Boolean? // OD2c
       bytes: Binary? | String? // OD2d
       number: Number? // OD2e

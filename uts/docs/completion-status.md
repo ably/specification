@@ -68,12 +68,12 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | RSA7 | ClientId and authenticated clients (RSA7a–RSA7e2) | Partial — `rest/unit/auth/client_id.md` covers RSA7, RSA7a–RSA7c; `realtime/integration/auth.md` covers RSA7 |
 | RSA8 | RequestToken function (RSA8a–RSA8g) | Partial — `rest/unit/auth/auth_callback.md` covers RSA8c, RSA8d; `realtime/unit/auth/connection_auth_test.md` covers RSA8d; `rest/integration/auth.md` covers RSA8; `realtime/integration/auth.md` covers RSA8 |
 | RSA9 | CreateTokenRequest (RSA9a–RSA9i) | Partial — `rest/integration/auth.md` covers RSA9; `realtime/integration/auth/token_request_test.md` covers RSA9a, RSA9g |
-| RSA10 | Authorize function (RSA10a–RSA10l) | Yes — `rest/unit/auth/authorize.md` |
+| RSA10 | Authorize function (RSA10a–RSA10l) | Partial — `rest/unit/auth/authorize.md` covers RSA10a, RSA10b, RSA10e, RSA10g, RSA10i, RSA10j, RSA10k |
 | RSA11 | Base64 encoded API key | Yes — `rest/unit/auth/auth_scheme.md` (with RSA2) |
 | RSA12 | Auth#clientId attribute (RSA12a–RSA12b) | Yes — `rest/unit/auth/client_id.md` |
 | RSA14 | Error when token auth selected without token | Yes — `rest/unit/auth/token_renewal.md`, `rest/integration/auth.md` |
 | RSA15 | ClientId validation (RSA15a–RSA15c) | Yes — `rest/unit/auth/client_id.md`, `realtime/integration/auth.md` (RSA15c Realtime case) |
-| RSA16 | TokenDetails attribute (RSA16a–RSA16d) | Yes — `rest/unit/auth/token_details.md` |
+| RSA16 | TokenDetails attribute (RSA16a–RSA16d) | Yes — `rest/unit/auth/token_details.md`; `rest/unit/auth/authorize.md` covers RSA16c |
 | RSA17 | RevokeTokens (RSA17a–RSA17g) | Yes — `rest/unit/auth/revoke_tokens.md`, `rest/integration/revoke_tokens.md` |
 
 ### Channels (REST)
@@ -99,7 +99,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | RSL10 | Annotations attribute | Yes — `rest/unit/channel/annotations.md` |
 | RSL11 | GetMessage function (RSL11a–RSL11c) | Yes — `rest/unit/channel/get_message.md`, `rest/integration/mutable_messages.md` |
 | RSL14 | GetMessageVersions (RSL14a–RSL14c) | Yes — `rest/unit/channel/message_versions.md`, `rest/integration/mutable_messages.md` |
-| RSL15 | UpdateMessage/DeleteMessage/AppendMessage (RSL15a–RSL15f) | Yes — `rest/unit/channel/update_delete_message.md`, `rest/integration/mutable_messages.md` |
+| RSL15 | UpdateMessage/DeleteMessage/AppendMessage/PatchMessage (RSL15a–RSL15h) | Yes — `rest/unit/channel/update_delete_message.md`, `rest/unit/channel/patch_message.md`, `rest/integration/mutable_messages.md` |
 
 ### Plugins
 
@@ -200,7 +200,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | RTS1 | Channels collection accessible via RealtimeClient | Yes — `realtime/unit/channels/channels_collection.md` |
 | RTS2 | Methods to check existence and iterate | Yes — `realtime/unit/channels/channels_collection.md` |
 | RTS3 | Get function (RTS3a–RTS3c1) | Yes — `realtime/unit/channels/channels_collection.md` (RTS3a), `realtime/unit/channels/channel_options.md` (RTS3b, RTS3c, RTS3c1) |
-| RTS4 | Release function (RTS4a) | Yes — `realtime/unit/channels/channels_collection.md` |
+| RTS4 | Release function (RTS4c–RTS4e) | Yes — `realtime/unit/channels/channels_collection.md` |
 | RTS5 | GetDerived function (RTS5a–RTS5a2) | Yes — `realtime/unit/channels/channel_options.md` |
 
 ### RealtimeChannel
@@ -236,7 +236,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | RTL27 | Objects attribute (RTL27a–RTL27b) | |
 | RTL28 | GetMessage function | Yes — `realtime/unit/channels/channel_get_message.md` (proxies to RSL11 tests), `realtime/integration/mutable_messages_test.md` |
 | RTL31 | GetMessageVersions function | Yes — `realtime/unit/channels/channel_message_versions.md` (proxies to RSL14 tests), `realtime/integration/mutable_messages_test.md` |
-| RTL32 | UpdateMessage/DeleteMessage/AppendMessage (RTL32a–RTL32e) | Yes — `realtime/unit/channels/channel_update_delete_message.md`, `realtime/integration/mutable_messages_test.md` |
+| RTL32 | UpdateMessage/DeleteMessage/AppendMessage/PatchMessage (RTL32a–RTL32g) | Yes — `realtime/unit/channels/channel_update_delete_message.md`, `realtime/unit/channels/channel_patch_message.md`, `realtime/integration/mutable_messages_test.md` |
 
 ### RealtimePresence
 
@@ -313,8 +313,13 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 
 | Spec item | Description | UTS test spec |
 |-----------|-------------|---------------|
-| TM1–TM8 | Message (TM1–TM8a1) | Partial — `rest/unit/types/message_types.md` covers TM1–TM5; `rest/unit/types/mutable_message_types.md` covers TM2j, TM2r, TM2s, TM2u, TM5, TM8; `realtime/unit/channels/message_field_population.md` covers TM2a, TM2c, TM2f (realtime field population) |
+| TM1–TM9 | Message (TM1–TM9g4) | Partial — `rest/unit/types/message_types.md` covers TM1–TM5; `rest/unit/types/mutable_message_types.md` covers TM2j, TM2r, TM2s, TM2u, TM5, TM8; `rest/unit/types/message_patch_types.md` covers TM2v, TM5 (`MESSAGE_PATCH`); `rest/unit/types/message_apply_patch.md` covers TM9, with `realtime/integration/mutable_messages_test.md` checking it against the message Ably stores; `realtime/unit/channels/message_field_population.md` covers TM2a, TM2c, TM2f (realtime field population) |
 | DE1–DE2 | DeltaExtras | |
+| MPA1–MPA2 | MessagePatches | Yes — `rest/unit/types/message_patch_types.md` |
+| MPD1–MPD4 | MessagePatchDataOperation | Yes — `rest/unit/types/message_patch_types.md` (MPD2, MPD4); `rest/unit/channel/patch_message.md`, `realtime/unit/channels/channel_patch_message.md` (MPD3); `rest/integration/mutable_messages.md` (MPD3), `realtime/integration/mutable_messages_test.md` (MPD4); `realtime/integration/proxy/message_patch_decoding.md` (MPD4, an unknown op) |
+| MPH1–MPH2 | MessagePatchHeaderOperation | Yes — `rest/unit/types/message_patch_types.md` |
+| MPU1–MPU2 | MessagePatchUserClaimOperation | Yes — `rest/unit/types/message_patch_types.md` |
+| MPP1–MPP2 | MessagePatchPrivilegedOperation | Yes — `rest/unit/types/message_patch_types.md` |
 | TP1–TP5 | PresenceMessage | Yes — `rest/unit/types/presence_message_types.md` |
 | OM1–OM5 | ObjectMessage | |
 | OOP1–OOP5 | ObjectOperation | |
@@ -334,7 +339,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | TN1–TN3 | Token string | |
 | AD1–AD2 | AuthDetails | |
 | TS1–TS14 | Stats | |
-| TI1–TI5 | ErrorInfo | Yes — `rest/unit/types/error_types.md` |
+| TI1–TI6 | ErrorInfo | Partial — `rest/unit/types/error_types.md` covers TI1, TI2, TI4; `realtime/unit/auth/token_expiry_non_renewable_test.md` covers TI5 |
 | TA1–TA5 | ConnectionStateChange | |
 | TH1–TH6 | ChannelStateChange | Yes — `realtime/unit/channels/channel_state_events.md` |
 | TC1–TC2 | Capability | |
@@ -356,7 +361,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | Spec item | Description | UTS test spec |
 |-----------|-------------|---------------|
 | TO1–TO3 | ClientOptions | Yes — `rest/unit/types/options_types.md` |
-| TK1–TK6 | TokenParams | Yes — `rest/unit/types/token_types.md` |
+| TK1, TK2, TK2a–TK2e | TokenParams | Yes — `rest/unit/types/token_types.md` |
 | AO1–AO2 | AuthOptions | Yes — `rest/unit/types/options_types.md` |
 | TB1–TB4 | ChannelOptions | Yes — `realtime/unit/channels/channel_options.md` |
 | DO1–DO2 | DeriveOptions | Yes — `realtime/unit/channels/channel_options.md` |
@@ -425,6 +430,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | RTL6 | End-to-end publish and history | Yes — `realtime/integration/proxy/rest_faults.md` |
 | RTN22/RTC8a | Server-initiated re-authentication | Yes — `realtime/integration/proxy/auth_reauth.md` |
 | RTP17i/RTP17g | Automatic presence re-entry on non-resumed reattach | Yes — `realtime/integration/proxy/presence_reentry.md` |
+| MPD4 | Received patch operation with an unknown op is kept (open to extension) | Yes — `realtime/integration/proxy/message_patch_decoding.md` |
 
 ## Summary
 
@@ -449,7 +455,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | **Wrapper SDK** (WP) | 7 | 0 | None |
 | **Push notifications** (RSH) | 8 | 1 | Partial |
 | **Plugins** (PC/PT/VD) | 3 | 2 | Partial |
-| **Data types** | 30 | 12 | Partial |
+| **Data types** | 35 | 17 | Partial |
 | **Option types** | 8 | 5 | Partial |
 | **Push types** | 3 | 0 | None |
 | **Introspection** (CR) | 1 | 0 | None |
