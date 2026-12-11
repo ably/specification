@@ -21,7 +21,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 |-----------|-------------|---------------|
 | REC1 | Primary domain determination (REC1a–REC1d2) | Yes — `rest/unit/fallback.md` |
 | REC2 | Fallback domains determination (REC2a–REC2c6) | Yes — `rest/unit/fallback.md` |
-| REC3 | Connectivity check URL (REC3a–REC3b) | Yes — `rest/unit/fallback.md` |
+| REC3 | Connectivity check URL (REC3a–REC3b) | Yes — `realtime/unit/connection/connectivity_check_test.md` |
 
 ---
 
