@@ -1,6 +1,6 @@
 # REST Channel Publish Integration Tests
 
-Spec points: `RSL1d`, `RSL1l1`, `RSL1m4`, `RSL1n`
+Spec points: `RSL1d`, `RSL1k5`, `RSL1l1`, `RSL1m4`, `RSL1n`
 
 ## Test Type
 Integration test against Ably sandbox

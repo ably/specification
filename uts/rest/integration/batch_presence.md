@@ -1,6 +1,6 @@
 # Batch Presence Integration Tests
 
-Spec points: `RSC24`, `BGR2`, `BGF2`
+Spec points: `RSC24`, `BGR2`, `BGR2b1`, `BGR2b2`, `BGF2`
 
 ## Test Type
 Integration test against Ably sandbox
@@ -41,6 +41,17 @@ With `X-Ably-Version >= 3` (sent by all current SDKs), the Ably server returns a
 Both all-success and mixed success/failure responses return HTTP 200 with this
 format. The `successCount`, `failureCount`, and `results` fields are provided by
 the server — no client-side computation is needed.
+
+A success result for a channel with no presence members omits the `presence` key
+entirely rather than sending `[]`:
+
+```json
+{"channel": "ch-empty"}
+```
+
+The SDK sets the absent `presence` to an empty array (BGR2b1). A per-channel
+result is a failure if and only if it carries `error` (BGR2b2), so this result is
+a `BatchPresenceSuccessResult`.
 
 **Legacy format (no version header):** Without `X-Ably-Version`, the server
 returns a plain array for all-success (HTTP 200) and `{error, batchResponse}`
@@ -240,12 +251,19 @@ AWAIT realtime.close()
 
 ---
 
-## RSC24 - batchPresence with empty channel returns empty presence array
+## RSC24, BGR2b1, BGR2b2 - batchPresence with empty channel returns empty presence array
 
 **Test ID**: `rest/integration/RSC24/empty-channel-presence-2`
 
-**Spec requirement:** A channel with no presence members returns a success result
-with an empty `presence` array.
+| Spec | Requirement |
+|------|-------------|
+| RSC24 | `batchPresence` returns a `BatchResult` with a result for each requested channel |
+| BGR2b1 | A `presence` attribute not received over the wire is set to an empty array |
+| BGR2b2 | A per-channel result is a failure if and only if it has an `error` attribute |
+
+A channel with no presence members returns a success result with an empty
+`presence` array, even though the server omits the `presence` key from that
+channel's result (see "Server Response Format" above).
 
 ### Setup
 ```pseudo
@@ -291,8 +309,11 @@ ASSERT result.results.length == 2
 empty_result = result.results.find(r => r.channel == empty_channel)
 populated_result = result.results.find(r => r.channel == populated_channel)
 
-# Empty channel succeeds with no members
+# Empty channel succeeds with no members. The wire result has no `presence`
+# key (and no `error`), so it is a success result (BGR2b2) whose `presence`
+# is an empty array (BGR2b1), not null or undefined.
 ASSERT empty_result IS BatchPresenceSuccessResult
+ASSERT empty_result.presence IS List
 ASSERT empty_result.presence.length == 0
 
 # Populated channel succeeds with the member
