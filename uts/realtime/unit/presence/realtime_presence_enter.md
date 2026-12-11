@@ -905,6 +905,112 @@ CLOSE_CLIENT(client)
 
 ---
 
+## RTP16b - Presence not queued on INITIALIZED channel when connection is CLOSED
+
+**Test ID**: `realtime/unit/RTP16b/not-queued-connection-closed-1`
+
+**Spec requirement:** Presence messages on an INITIALIZED or ATTACHING channel are queued only
+if queueMessages is true and the connection state permits an attach (RTL4b). Otherwise the
+operation results in an error (RTP16c). (An attach refused per RTL4b leaves the channel
+INITIALIZED, so RTL11 would never fail a queued message.)
+
+### Setup
+```pseudo
+channel_name = "test-RTP16b-closed-${random_id()}"
+
+captured_presence = []
+mock_ws = MockWebSocket(
+  onConnectionAttempt: (conn) => conn.respond_with_success(CONNECTED_MESSAGE),
+  onMessageFromClient: (msg) => {
+    IF msg.action == PRESENCE:
+      captured_presence.append(msg)
+  }
+)
+install_mock(mock_ws)
+
+client = Realtime(options: ClientOptions(key: "fake.key:secret", clientId: "my-client", autoConnect: false))
+channel = client.channels.get(channel_name)
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.connected
+
+AWAIT client.close()
+ASSERT client.connection.state == ConnectionState.closed
+ASSERT channel.state == ChannelState.initialized
+
+# queueMessages defaults to true; enter() must still fail rather than stay queued
+AWAIT channel.presence.enter() FAILS WITH error
+```
+
+### Assertions
+```pseudo
+ASSERT error IS NOT null
+ASSERT channel.state == ChannelState.initialized
+ASSERT captured_presence.length == 0
+
+CLOSE_CLIENT(client)
+```
+
+---
+
+## RTP16b - Presence not queued on INITIALIZED channel when connection is FAILED
+
+**Test ID**: `realtime/unit/RTP16b/not-queued-connection-failed-2`
+
+**Spec requirement:** Presence messages on an INITIALIZED or ATTACHING channel are queued only
+if queueMessages is true and the connection state permits an attach (RTL4b). Otherwise the
+operation results in an error (RTP16c). (An attach refused per RTL4b leaves the channel
+INITIALIZED, so RTL11 would never fail a queued message.)
+
+### Setup
+```pseudo
+channel_name = "test-RTP16b-failed-${random_id()}"
+
+captured_presence = []
+mock_ws = MockWebSocket(
+  onConnectionAttempt: (conn) => {
+    conn.respond_with_success(CONNECTED_MESSAGE)
+    # Server sends fatal error
+    mock_ws.send_to_client_and_close(ProtocolMessage(
+      action: ERROR,
+      error: ErrorInfo(code: 80000, message: "Fatal error")
+    ))
+  },
+  onMessageFromClient: (msg) => {
+    IF msg.action == PRESENCE:
+      captured_presence.append(msg)
+  }
+)
+install_mock(mock_ws)
+
+client = Realtime(options: ClientOptions(key: "fake.key:secret", clientId: "my-client", autoConnect: false))
+channel = client.channels.get(channel_name)
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.failed
+ASSERT channel.state == ChannelState.initialized
+
+# queueMessages defaults to true; enter() must still fail rather than stay queued
+AWAIT channel.presence.enter() FAILS WITH error
+```
+
+### Assertions
+```pseudo
+ASSERT error IS NOT null
+ASSERT channel.state == ChannelState.initialized
+ASSERT captured_presence.length == 0
+
+CLOSE_CLIENT(client)
+```
+
+---
+
 ## RTP15c - enterClient has no side effects on normal enter
 
 **Test ID**: `realtime/unit/RTP15c/enterclient-no-side-effects-0`
