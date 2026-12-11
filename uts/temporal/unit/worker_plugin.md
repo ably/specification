@@ -97,6 +97,8 @@ FOR options IN [{}, { clientOptions: null }, { clientOptions: "key" }, { clientO
 # at it is implementation-specific: for example `endpoint`, `port` and `tls: false` in clientOptions,
 # with fallback hosts that point at the same endpoint.
 server = hanging_http_server()
+# RSA1 refuses Basic auth over a connection without TLS, so an SDK that enforces it authenticates
+# with a token instead, such as `token: "a-token"`, so that the request reaches the server.
 plugin = AblyHttpPlugin(clientOptions: { key: "appId.keyId:keySecret", ...options_for(server), httpRequestTimeout: 60000 })
 activities = configured_activities(plugin)
 ```

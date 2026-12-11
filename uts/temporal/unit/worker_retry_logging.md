@@ -119,6 +119,15 @@ ASSERT warnings(observations)[0].attributes.elapsedMs >= 180000
 
 **Spec requirement:** Reads, `request`, and calls whose retry has the same effect as one attempt do not warn on a retry.
 
+### Setup
+```pseudo
+# The device save is answered with the device, since a REST client may parse its response as one. The
+# other requests are answered as in the shared setup, with an empty list for a read.
+{ client } = mock_ably(req => req.method == "PUT" ? req.respond_with(200, { "id": "d1" })
+                            : req.respond_with(200, req.method == "GET" ? [] : {}))
+activities = createActivities(client)
+```
+
 ### Test Steps
 ```pseudo
 cases = [
