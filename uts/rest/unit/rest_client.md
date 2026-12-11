@@ -598,8 +598,16 @@ Tests that Basic authentication is rejected when TLS is disabled. The spec impos
 
 ### Setup
 ```pseudo
-mock_http = MockHttpClient()
-mock_http.queue_response(200, { "time": 1234567890000 })
+captured_requests = []
+
+mock_http = MockHttpClient(
+  onConnectionAttempt: (conn) => conn.respond_with_success(),
+  onRequest: (req) => {
+    captured_requests.append(req)
+    req.respond_with(200, [1234567890000])
+  }
+)
+install_mock(mock_http)
 ```
 
 ### Test Steps
@@ -624,7 +632,7 @@ ASSERT error IS NOT null
 ASSERT error.message CONTAINS "insecure" OR error.message CONTAINS "TLS"
 
 # No request carrying the key must have reached the transport over plaintext.
-ASSERT mock_http.captured_requests.length == 0
+ASSERT captured_requests.length == 0
 ```
 
 ### Note
