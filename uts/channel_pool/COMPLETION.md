@@ -18,6 +18,7 @@ non-normative.
 | RCP3e | Client options not modified | Yes — `unit/pool_lifecycle.md` (`RCP5c1/clients-as-standalone-0`) |
 | RCP4 | Pool exposes no clients or aggregate state | No test — an absence of API, checked by review |
 | RCP4a | `get`, `open`, `close` bound | Yes — `unit/pool_lifecycle.md` (JavaScript-like languages only) |
+| RCP4b | `open` and `close` act before returning where async functions start lazily | Yes, in those languages — the `RCP5c2`, `RCP6b` and `RCP8d` tests start `open` and `close` without awaiting them |
 | RCP5a | Second `open` returns the first outcome | Yes — `unit/pool_lifecycle.md` |
 | RCP5b | `open` on a closing or closed pool fails 80017 | Yes — `unit/pool_lifecycle.md` |
 | RCP5c | `open` creates and connects `size` clients | Yes — `unit/pool_lifecycle.md` |
@@ -30,7 +31,7 @@ non-normative.
 | RCP5h | Reconnect scheduled for clients failed on entering `OPEN` | Yes — `unit/pool_lifecycle.md` |
 | RCP6a | Second `close` returns the first outcome | Yes — `unit/pool_lifecycle.md` |
 | RCP6b | `CLOSING` before `close` yields | Yes — `unit/pool_lifecycle.md` |
-| RCP6c | `close` cancels reconnects | Yes — `unit/pool_lifecycle.md` |
+| RCP6c | `close` cancels reconnects | Yes — `unit/pool_lifecycle.md`, through `pending_reconnects`, since a stale reconnect has no effect (RCP10b) |
 | RCP6d | `close` waits for operations in flight | Yes — `unit/pool_lifecycle.md` |
 | RCP6e | `close` closes every client | Yes — `unit/pool_lifecycle.md` |
 | RCP6f | `close` succeeds once `CLOSED` | Yes — `unit/pool_lifecycle.md` |

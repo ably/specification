@@ -227,12 +227,15 @@ ASSERT sorted(clients_for(harness, "a") + clients_for(harness, "b")) == [0, 1]
 
 ---
 
-## RCP9g - An operation on a failed client fails with its errorReason
+## RCP9g - An operation on a failed client fails as RealtimeChannel#publish does
 
-**Test ID**: `channel_pool/unit/RCP9g/failed-client-error-reason-0`
+**Test ID**: `channel_pool/unit/RCP9g/failed-client-fails-as-publish-0`
 
 **Spec requirement:** RCP9g — the operation meets the client's connection state per RTL6c, so on a `FAILED`
-connection it fails with the connection's `errorReason`.
+connection it fails as `RealtimeChannel#publish` does in that state (RTL6c4).
+
+RTL6c4 requires only that the publish fails, so the error is compared with the one a `RealtimeChannel` on the
+same client gives, rather than with a fixed code.
 
 ### Setup
 ```pseudo
@@ -244,11 +247,13 @@ fail_client(harness, 0)
 ### Test Steps
 ```pseudo
 AWAIT harness.pool.get("chat").publish(name: "e", data: "d") FAILS WITH error
+AWAIT harness.clients[0].channels.get("other").publish(name: "e", data: "d") FAILS WITH channel_error
 ```
 
 ### Assertions
 ```pseudo
-ASSERT error.code == 40101
+ASSERT error.code == channel_error.code
+ASSERT error.statusCode == channel_error.statusCode
 ASSERT clients_for(harness, "chat") == []
 ```
 
@@ -367,6 +372,11 @@ ASSERT harness.clients.length == 2
 **Spec requirement:** RCP10b — when a scheduled reconnect is due and the client's connection is no longer
 `FAILED`, the pool takes no action.
 
+The client fails, reconnects, and is then `DISCONNECTED` when the reconnect falls due. `connect()` on a
+`DISCONNECTED` client makes an immediate attempt (RTN11c), so a pool that called it without checking the state
+would add an attempt. A client left `CONNECTED` would not tell the two apart, since `connect()` is a no-op there
+(RTN11e).
+
 ### Setup
 ```pseudo
 enable_fake_timers()
@@ -374,7 +384,10 @@ harness = setup_pool(size: 1, failedRetryTimeout: 1000)
 AWAIT harness.pool.open()
 fail_client(harness, 0)
 reconnect_client(harness, 0)
+disconnect_client(harness, 0)
+process_pending_events()
 attempts = attempts_of(harness, 0)
+ASSERT pending_reconnects(harness) == 1   # the reconnect scheduled when the client failed is still to come
 ```
 
 ### Test Steps
@@ -386,5 +399,8 @@ process_pending_events()
 ### Assertions
 ```pseudo
 ASSERT attempts_of(harness, 0) == attempts
-ASSERT harness.clients[0].connection.state == ConnectionState.connected
+ASSERT harness.clients[0].connection.state == ConnectionState.disconnected
 ```
+
+`ADVANCE_TIME(1000)` stays well inside the client's own `disconnectedRetryTimeout`, so the client makes no
+attempt of its own in that time.
