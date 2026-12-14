@@ -267,14 +267,31 @@ ASSERT first_token.token != second_token.token
 
 **Test ID**: `rest/unit/RSA16c/updated-after-expiry-renewal-2`
 
+Note: The client authenticates through `authCallback`, so it never obtains a server-time offset (RSA10k) and RSA4b1's optional local expiry detection does not apply. Once the token has expired, the client sends it and learns of the expiry from the server's token error, then renews per RSA4b. RSA16c requires `tokenDetails` to reflect that renewal.
+
 #### Setup
 ```pseudo
 test_clock = TestClock()
 token_count = 0
+token_v1_expires = null
+captured_requests = []
 
 mock_http = MockHttpClient(
   onConnectionAttempt: (conn) => conn.respond_with_success(),
-  onRequest: (req) => req.respond_with(200, {"channelId": "test", "status": {"isActive": true}})
+  onRequest: (req) => {
+    captured_requests.append(req)
+    IF req.headers["Authorization"] == "Bearer token-v1" AND test_clock.now() >= token_v1_expires:
+      # The server rejects the first token once it has expired
+      req.respond_with(401, {
+        "error": {
+          "code": 40142,
+          "statusCode": 401,
+          "message": "Token expired"
+        }
+      })
+    ELSE:
+      req.respond_with(200, {"channelId": "test", "status": {"isActive": true}})
+  }
 )
 install_mock(mock_http)
 
@@ -282,9 +299,12 @@ WITH_CLOCK(test_clock):
   client = Rest(options: ClientOptions(
     authCallback: (params) => {
       token_count = token_count + 1
+      expires = test_clock.now() + 1000  # Expires in 1 second
+      IF token_count == 1:
+        token_v1_expires = expires
       RETURN TokenDetails(
         token: "token-v" + str(token_count),
-        expires: test_clock.now() + 1000,  # Expires in 1 second
+        expires: expires,
         clientId: "client-v" + str(token_count)
       )
     }
@@ -301,7 +321,7 @@ WITH_CLOCK(test_clock):
   # Advance time past token expiry
   test_clock.advance(2000 milliseconds)
   
-  # Second request - should trigger renewal
+  # Second request - the expired token is rejected, triggering renewal
   AWAIT client.channels.get("test").status()
   second_token = client.auth.tokenDetails
 ```
@@ -310,6 +330,14 @@ WITH_CLOCK(test_clock):
 ```pseudo
 ASSERT first_token.token == "token-v1"
 ASSERT second_token.token == "token-v2"
+
+# Renewed once, after the server rejected the expired token
+ASSERT token_count == 2
+status_requests = captured_requests.filter(r => r.path == "/channels/test")
+ASSERT status_requests.length == 3
+ASSERT status_requests[0].headers["Authorization"] == "Bearer token-v1"
+ASSERT status_requests[1].headers["Authorization"] == "Bearer token-v1"
+ASSERT status_requests[2].headers["Authorization"] == "Bearer token-v2"
 ```
 
 ---
