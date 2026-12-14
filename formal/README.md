@@ -403,10 +403,12 @@ The server follows RTMS2. A write numbered one more than the stored sequence app
 Faults, bounded by `MaxFaults`:
 
 - Ably NACKs a write without reporting a sequence, as for a timeout, a rate limit or a connection that fails with the write in flight. With `LateApply`, the write may still apply later, at any moment, under the RTMS2 rules. RTMS2g says this can happen: "Ably may `NACK` a write that timed out, and then apply it."
+- With `Reorder`, Ably processes a write ahead of the one sent before it, and still sends their outcomes in the order the writes were sent.
 - Ably applies a write but the ACK is lost, so the write is resent after a resume (RTN19a) and Ably sees it twice.
 
 The constant `Fix` selects a proposed change, with `"none"` meaning the spec as written:
 
+- `"monotonic"`: the stream never lowers _storedSequence_ to a sequence that a 40901 reports. This is a change to the client only.
 - `"dupack"`: Ably's ACK says when a write was a duplicate (RTMS2c) and reports the stored sequence, and the stream treats a duplicate repair attempt as a 40901.
 - `"jump"`: Ably applies a repair attempt or an abort message whose sequence is more than the stored sequence, not only one more. The stream numbers every repair attempt, and the abort message, one more than _lastSentSequence_.
 
@@ -414,25 +416,52 @@ The constant `Fix` selects a proposed change, with `"none"` meaning the spec as 
 |---|---|---|
 | `Agreement` | invariant | once every write is confirmed, the stream's `message` matches the stored message, sequence included (RTMS3b1) |
 | `ConfirmedApplied` | invariant | a confirmed write that is not ephemeral has applied, by itself or in a repair (RTMS15a) |
-| `NoSwallowedRepair` | invariant | Ably never acknowledges a repair attempt that has not applied (RTMS13g) |
+| `NoSwallowedRepair` | invariant | Ably never acknowledges a repair attempt that has not applied, unless an abort overtook it (RTMS13g) |
 | `LastSentBound` | invariant | the stored sequence never exceeds _lastSentSequence_ (RTMS13g) |
 | `AbortWins` | invariant | once the abort's message applies, the message keeps it (RTMS18f) |
 | `AtMostTwoAttempts` | invariant | a repair never needs a third attempt |
 | `Settles` | liveness | every write is eventually confirmed, unless the stream stops or aborts, so `flush` and `close` don't hang |
 
+### How Ably's server behaves
+
+The two faults that break the spec are what Ably's realtime service does today, in these cases:
+
+- A write that Ably NACKs with 50003 after the ACK timeout is still being processed, and it can still apply. But it keeps its place: a later write to the same message is processed after it, so it can't apply after a later write. Without a before-publish rule, `MessageStream_baseline` covers this.
+- On a channel with a before-publish rule, such as moderation, Ably doesn't keep the order of publishes. The rule receives creates and updates but not appends, so an append can reach the sequence check ahead of an update sent before it. That is `Reorder`, and it needs no timeout or other fault.
+- If the rule also takes longer than the ACK timeout, Ably NACKs the update with 50003 and may then apply it after the append was refused. That is `LateApply`.
+
 ### Results
 
 | Config | What it checks | Result | Distinct states |
 |---|---|---|---|
-| `MessageStream_baseline` | appends, an ephemeral write, an update and `abort`, with no late applies | passes, including liveness | 10,087 |
+| `MessageStream_baseline` | appends, an ephemeral write, an update and `abort`, with writes processed in order and no late applies | passes, including liveness | 10,087 |
 | `MessageStream_delete` | as above, with a delete, so a repair can be a delete | passes, including liveness | 5,965 |
+| `MessageStream_reorder` | an update, then appends, with reordering | **fails `Agreement`** (8-state trace) | |
+| `MessageStream_reorder_monotonic` | reordering, with `"monotonic"` | passes, including liveness | 1,934 |
 | `MessageStream_late_apply` | late applies | **fails `Agreement`** (10-state trace) | |
 | `MessageStream_late_apply_dupack` | late applies, with `"dupack"` | **fails `Agreement`** (12-state trace) | |
 | `MessageStream_abort_late` | late applies and `abort` | **fails `AbortWins`** (6-state trace) | |
-| `MessageStream_late_apply_jump` | late applies and `abort`, with `"jump"` | passes, including liveness | 34,561 |
+| `MessageStream_jump` | late applies, reordering and `abort`, with `"jump"` | passes, including liveness | 36,167 |
 | `MessageStream_stale_adopt` | a stream adopted one sequence behind | fails `ConfirmedApplied` (4-state trace): see below | |
 
-What held up: when a NACKed write never applies, every property holds, including liveness. That covers NACKs with and without a sequence, lost ACKs and resends, ephemeral writes, writes held during a repair, a repair sent as a delete, and `abort`. RTMS13g's claim that Ably never acknowledges an attempt without applying it holds in that case too.
+What held up: when Ably processes writes in order and a NACKed write never applies after a later one, every property holds, including liveness. That covers NACKs with and without a sequence, lost ACKs and resends, ephemeral writes, writes held during a repair, a repair sent as a delete, and `abort`. RTMS13g's claim that Ably never acknowledges an attempt without applying it holds in that case too.
+
+### Finding: a reordered write can make the stream lose a repair
+
+`MessageStream_reorder` fails `Agreement` in 8 states, with no timeout:
+
+1. The stream updates the message to `u` (sequence 1), then appends `a` (sequence 2).
+2. Ably processes the append first and refuses it with a 40901 that reports stored sequence 0. Then it applies the update.
+3. The client processes the outcomes in the order sent (RTMS12a). The update's ACK sets _storedSequence_ to 1 (RTMS12c). Then the 40901 sets it back to 0 (RTMS12e).
+4. Nothing is pending, so the client sends the repair, holding `ua`, as sequence 1.
+5. Ably has already reached sequence 1, so it acknowledges the repair as a duplicate without applying it (RTMS2c).
+6. The client confirms both writes. `flush` resolves with the stream's `message` holding `ua`, while Ably stores `u`.
+
+The stream never finds out. Its next append is numbered 2 and applies on top of `u`.
+
+RTMS12e follows a reported sequence even when it is behind one the stream has already seen acknowledged, on the grounds that Ably's stored sequence never goes backwards. That's true, but a 40901 for a write processed early reports the sequence from before the writes sent ahead of it.
+
+`MessageStream_reorder_monotonic` passes, including liveness. The fix is a change to the client only: the stream takes the larger of _storedSequence_ and the reported sequence. Then the repair is numbered 2 and applies. This doesn't fix the late-apply finding below, or reordering around `abort`.
 
 ### Finding: a write that applies after its NACK can undo a repair
 
@@ -440,33 +469,33 @@ What held up: when a NACKed write never applies, every property holds, including
 
 1. The stream appends `a` (sequence 1) and `b` (sequence 2).
 2. Ably NACKs the first append without a sequence, for example after a timeout, but it is still in progress. The client sets _storedSequenceUnknown_.
-3. The second append arrives first, and Ably refuses it with a 40901 that reports stored sequence 0.
+3. The second append is processed first, and Ably refuses it with a 40901 that reports stored sequence 0.
 4. The client takes 0 from the 40901 (RTMS12e). Nothing is pending, so it sends the repair, holding `ab`, as sequence 1 (RTMS13b3).
 5. The first append now applies, so the message holds `a` at sequence 1.
 6. The repair arrives as sequence 1. Ably acknowledges it as a duplicate without applying it (RTMS2c).
 7. The client confirms both writes. `flush` resolves with the stream's `message` holding `ab`, while Ably stores `a`.
 
-The stream never finds out. Its next append is numbered 2 and applies on top of `a`.
+On Ably's server today this needs a before-publish rule that takes longer than the ACK timeout (see above).
 
-RTMS12h says the stream waits until no write is in flight before it repairs. But RTMS2g says a write whose outcome is known may still apply, so waiting for _pendingWrites_ to empty is not enough. RTMS13g's argument covers the first attempt only when _storedSequenceUnknown_ is true. An attempt numbered from a reported stored sequence can still collide with a write that hasn't applied yet.
+RTMS12h says the stream waits until no write is in flight before it repairs. But RTMS2g says a write whose outcome is known may still apply, so waiting for _pendingWrites_ to empty is not enough. RTMS13g's argument covers the first attempt only when _storedSequenceUnknown_ is true. An attempt numbered from a reported stored sequence can still collide with a write that hasn't applied yet. `"monotonic"` doesn't help here, since the reported sequence isn't behind the stream's.
 
 `MessageStream_late_apply_dupack` shows that telling the stream about duplicates is not enough. Ably NACKs both appends without a sequence. The first attempt, numbered 3, is refused with a 40901 that reports 0, so the second attempt is numbered 1, and Ably applies it. Then the second append, sequence 2, applies on top of it, and the message holds `abb`.
 
-`MessageStream_late_apply_jump` passes, including liveness. If a repair attempt is numbered one more than _lastSentSequence_ and Ably applies it whenever it is ahead of the stored sequence, then no write sent before it can apply after it. This needs a change to RTMS2 on the server. It also makes the protocol simpler: an attempt is never refused with 40901, so retries are no longer needed.
+`MessageStream_jump` passes, including liveness, with late applies, reordering and `abort` all allowed. If a repair attempt is numbered one more than _lastSentSequence_ and Ably applies it whenever it is ahead of the stored sequence, then no write sent before it can apply after it. This needs a change to RTMS2 on the server. It also makes the protocol simpler: an attempt is never refused with 40901, so retries are no longer needed.
 
-Whether this can happen depends on the server. If Ably guarantees that a write it NACKed never applies after it has processed a later write to the same message, `MessageStream_baseline` covers the protocol, and the spec holds as written. RTMS2g should then say so, rather than that a NACKed write may apply later. This is the question to settle with the realtime team.
+### Finding: a late or reordered write can overwrite `abort`
 
-### Finding: a write that applies after its NACK can overwrite `abort`
+`MessageStream_abort_late` fails `AbortWins` in 6 states. The stream appends `a`, and the user calls `abort` with a message holding `x`. Ably NACKs the append without a sequence, then applies the abort's message. The append then applies on top, leaving `xa`. With `Reorder`, the same happens without a NACK, if the abort's message is processed ahead of the append. RTMS18f sends the abort's message with no sequence so that Ably applies it whatever the stored sequence is, but that also means a later write is not refused. With `"jump"`, the abort's message is numbered past every write sent, so no write sent before it can apply after it.
 
-`MessageStream_abort_late` fails `AbortWins` in 6 states. The stream appends `a`, and the user calls `abort` with a message holding `x`. Ably NACKs the append without a sequence, then applies the abort's message. The append then applies on top, leaving `xa`. RTMS18f sends the abort's message with no sequence so that Ably applies it whatever the stored sequence is, but that also means a later write is not refused. With `"jump"`, the abort's message is numbered past every write sent, so no write sent before it can apply after it.
+### Observation: a repair never needs a third attempt under RTMS2
 
-### Observation: a repair never needs a third attempt
+RTMS13e allows 3 attempts, but `AtMostTwoAttempts` holds in every config. Only an attempt numbered one more than _lastSentSequence_ can be refused with 40901. The next attempt is numbered from the stored sequence that the 40901 reported, and that sequence can only have grown since, so Ably applies the attempt or acknowledges it as a duplicate.
 
-RTMS13e allows 3 attempts, but `AtMostTwoAttempts` holds in every config. Only an attempt numbered one more than _lastSentSequence_ can be refused with 40901. The next attempt is numbered from the stored sequence that the 40901 reported, and that sequence can only have grown since, so Ably applies the attempt or acknowledges it as a duplicate. The limit is harmless, but the unit test for it uses a mock that refuses attempts Ably would accept.
+Ably's server can need the third attempt, though. A 40901 can report the sequence of a write that Ably is still processing, and that write may then be refused. RTMS2d says the 40901 reports the stored sequence, so it should also allow for this. The model's server doesn't do it.
 
 ### Observation: adopting a stale message drops writes silently
 
-`MessageStream_stale_adopt` adopts a message whose `version.sequence` is one behind Ably's stored sequence. The first write is numbered at or below the stored sequence, so Ably acknowledges it without applying it (RTMS2c), and the stream confirms it. RTMS1 assumes the stream is the only writer, so this is arguably out of scope. But a `Message` from history or from a subscription can be behind, and RTL35 doesn't warn about that. RTL35 or RTMS3b1 could say that `adoptMessageStream` needs the stored sequence, such as from the `message` of a stream whose `flush` has resolved. `"jump"` doesn't help here, since the writes are not repairs.
+`MessageStream_stale_adopt` adopts a message whose `version.sequence` is one behind Ably's stored sequence. The first write is numbered at or below the stored sequence, so Ably acknowledges it without applying it (RTMS2c), and the stream confirms it. RTMS1 assumes the stream is the only writer, so this is arguably out of scope. But a `Message` from history or from a subscription can be behind, and RTL35 doesn't warn about that. RTL35 or RTMS3b1 could say that `adoptMessageStream` needs the stored sequence, such as from the `message` of a stream whose `flush` has resolved. None of the fixes help here.
 
 ### Limits
 
@@ -474,5 +503,5 @@ RTMS13e allows 3 attempts, but `AtMostTwoAttempts` holds in every config. Only a
 - The message's data is a sequence of tokens, and name and extras are left out. A patch would behave as an update for these properties, so it is not modelled.
 - `flush` and `close` are not actions. The properties are stated over _confirmedCount_, which is what `flush` waits for (RTMS16c).
 - Outcomes arrive in the order the writes were sent, so RTMS12a's handling of a write that fails before it is sent is not exercised.
-- A NACKed write that applies late can apply at any later moment. That may allow more than Ably's server does.
+- A NACKed write that applies late can apply at any later moment, and `Reorder` swaps any two messages next to each other. On Ably's server, both need a before-publish rule, which mostly holds back creates and updates.
 - The configs use three or four writes and at most three faults.

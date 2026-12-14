@@ -17,6 +17,9 @@
 (*    LateApply, such a write may still apply later, at any moment, under *)
 (*    the RTMS2 rules (RTMS2g: "Ably may NACK a write that timed out, and *)
 (*    then apply it").                                                     *)
+(*  - with Reorder, Ably processes a write ahead of the one sent before   *)
+(*    it, and still sends their outcomes in the order they were sent. Ably *)
+(*    gives up publish order on a channel with a before-publish rule.      *)
 (*  - Ably applies a write but its ACK is lost, so the write is resent    *)
 (*    after a resume (RTN19a) and Ably sees it twice.                      *)
 (*                                                                         *)
@@ -47,6 +50,8 @@ CONSTANTS
     \* --- the server ---
     LateApply,       \* can a write that Ably NACKed without a sequence still apply?
     MayOmitSequence, \* can a 40901 leave out detail.sequence (RTMS2d "may")?
+    Reorder,         \* can Ably process a write ahead of the one sent before it,
+                     \* while still sending their outcomes in the order sent?
     \* --- proposed changes ---
     Fix              \* "none": the spec as written;
                      \* "dupack": Ably's ACK says when a write was a duplicate
@@ -55,10 +60,13 @@ CONSTANTS
                      \* "jump": Ably applies a repair attempt or an abort whose
                      \*   sequence is more than the stored one, not only one
                      \*   more, and the stream numbers every attempt and the
-                     \*   abort one more than _lastSentSequence_
+                     \*   abort one more than _lastSentSequence_;
+                     \* "monotonic": the stream never lowers _storedSequence_
+                     \*   to a sequence that a 40901 reports
 
-ASSUME Fix \in {"none", "dupack", "jump"}
+ASSUME Fix \in {"none", "dupack", "jump", "monotonic"}
 ASSUME LateApply \in BOOLEAN /\ MayOmitSequence \in BOOLEAN /\ AllowAbort \in BOOLEAN
+ASSUME Reorder \in BOOLEAN
 
 MaxAttempts == 3   \* RTMS13a
 None == -1         \* no sequence reported
@@ -103,6 +111,9 @@ ApplyOp(c, op) ==
 
 Max(a, b) == IF a > b THEN a ELSE b
 
+(* The _storedSequence_ to take from a 40901 that reports rep (RTMS12e, RTMS13e) *)
+Reported(rep) == IF Fix = "monotonic" THEN Max(storedSeq, rep) ELSE rep
+
 -----------------------------------------------------------------------------
 (* The server (RTMS2) *)
 
@@ -114,7 +125,7 @@ InitSrv ==
                               \* themselves or in a repair that covered them
      appliedR  |-> {},        \* ghost: repair attempts that applied
      swallowed |-> FALSE,     \* ghost: an attempt was acknowledged without
-                              \* ever having applied
+                              \* ever having applied, before any abort
      abortDone |-> FALSE]     \* ghost: the abort's message applied
 
 (* Does Ably apply m to the stored message s? (RTMS2b, RTMS2e) *)
@@ -146,7 +157,8 @@ Process(s, m, track) ==
           res |-> "ack", rep |-> None]
     ELSE IF m.q <= s.S                                      \* RTMS2c
     THEN [srv |-> [s EXCEPT !.swallowed =
-                     @ \/ (track /\ m.kind = "r" /\ m.id \notin s.appliedR)],
+                     @ \/ (track /\ m.kind = "r" /\ m.id \notin s.appliedR
+                           /\ ~s.abortDone)],
           res |-> IF Fix = "dupack" THEN "dup" ELSE "ack",
           rep |-> IF Fix = "dupack" THEN s.S ELSE None]
     ELSE [srv |-> s, res |-> "nack", rep |-> s.S]           \* RTMS2d: 40901
@@ -255,7 +267,7 @@ RecvWrite ==
            ok  == o.res \in {"ack", "dup"}
            \* RTMS12c, RTMS12e
            ss  == IF ok /\ p.q # 0 THEN p.q
-                  ELSE IF ~ok /\ ~eph /\ o.rep # None THEN o.rep
+                  ELSE IF ~ok /\ ~eph /\ o.rep # None THEN Reported(o.rep)
                   ELSE storedSeq
            unk == IF ok /\ p.q # 0 THEN FALSE
                   ELSE IF ~ok /\ ~eph THEN o.rep = None
@@ -299,9 +311,9 @@ RecvRepair ==
                   /\ UNCHANGED <<repairNeeded, attempts, attemptId, attemptSeq,
                                  covers, stopped>>
           ELSE IF o.rep # None /\ attempts < MaxAttempts     \* RTMS13e
-          THEN /\ storedSeq' = o.rep
+          THEN /\ storedSeq' = Reported(o.rep)
                /\ unknown' = FALSE
-               /\ Attempt(o.rep, FALSE, attempts + 1)
+               /\ Attempt(Reported(o.rep), FALSE, attempts + 1)
                /\ UNCHANGED <<confirmed, pending, stopped>>
           ELSE /\ Stop
                /\ UNCHANGED <<storedSeq, unknown, confirmed, repairNeeded,
@@ -329,6 +341,22 @@ ServerProcess ==
                 toClient' = Append(toClient,
                               [kind |-> m.kind, id |-> m.id, res |-> r.res, rep |-> rep])
     /\ UNCHANGED <<clientVars, limbo, faults>>
+
+(* Ably processes the second message ahead of the first, but sends their
+   outcomes in the order they were sent. *)
+ServerReorder ==
+    /\ Reorder /\ Len(toServer) >= 2 /\ faults < MaxFaults
+    /\ LET m1 == toServer[1]
+           m2 == toServer[2]
+           r2 == Process(srv, m2, TRUE)
+           r1 == Process(r2.srv, m1, TRUE)
+       IN /\ toServer' = SubSeq(toServer, 3, Len(toServer))
+          /\ srv' = r1.srv
+          /\ toClient' = toClient \o
+               <<[kind |-> m1.kind, id |-> m1.id, res |-> r1.res, rep |-> r1.rep],
+                 [kind |-> m2.kind, id |-> m2.id, res |-> r2.res, rep |-> r2.rep]>>
+    /\ faults' = faults + 1
+    /\ UNCHANGED <<clientVars, limbo>>
 
 (* A NACK without a sequence. With LateApply the write may still apply. *)
 ServerFail ==
@@ -358,7 +386,7 @@ LimboApply ==
 Next ==
     \/ Write \/ Abort
     \/ RecvWrite \/ RecvRepair \/ RecvAbort
-    \/ ServerProcess \/ ServerFail \/ LostAck \/ LimboApply
+    \/ ServerProcess \/ ServerReorder \/ ServerFail \/ LostAck \/ LimboApply
 
 Fairness ==
     /\ WF_vars(ServerProcess)
@@ -377,6 +405,7 @@ Eph(v) == [act |-> "append", val |-> v, eph |-> TRUE]
 ThreeAppends   == <<Ap("a"), Ap("b"), Ap("a")>>
 WithEphemeral  == <<Ap("a"), Eph("b"), Ap("b")>>
 Mixed          == <<Ap("a"), Eph("b"), Ap("b"), Up("u")>>
+UpdateAppends  == <<Up("u"), Ap("a"), Ap("b")>>
 UpdateDelete   == <<Ap("a"), Up("u"), Del>>
 
 -----------------------------------------------------------------------------
