@@ -1480,7 +1480,7 @@ CLOSE_CLIENT(client)
 
 **Test ID**: `realtime/unit/RTMS9b/patch-cannot-send-0`
 
-**Spec requirement:** RTMS9b — If `patchMessage` would not send the `patches` per MPD3b, `patch` must fail with `code` 40013 and `statusCode` 400, whether or not the write is ephemeral.
+**Spec requirement:** RTMS9b — If `patchMessage` would not send the `patches` per MPD3b or MPD3f, `patch` must fail with `code` 40013 and `statusCode` 400, whether or not the write is ephemeral.
 
 ### Test Cases
 
@@ -1489,6 +1489,12 @@ CLOSE_CLIENT(client)
 | 1 | `MessagePatchDataOperation(op: "set", path: "/count", data: "1", encoding: "base64")` | absent |
 | 2 | `MessagePatchDataOperation(op: "set", path: "/count", data: base64_decode("AQ=="))` | absent |
 | 3 | `MessagePatchDataOperation(op: "set", path: "/count", data: "1", encoding: "base64")` | `{ "ephemeral": true }` |
+| 4 | `MessagePatchDataOperation(op: "set", path: "/count")` | absent |
+| 5 | `MessagePatchDataOperation(op: "append", path: "/text", data: 1)` | absent |
+| 6 | `MessagePatchDataOperation(op: "remove", path: "/count", data: "1")` | absent |
+| 7 | `MessagePatchDataOperation(op: "move", path: "/count", data: "/total")` | `{ "ephemeral": true }` |
+
+Rows 4–7 are the cases of MPD3f. Row 5 is not applicable to an SDK whose `MessagePatchDataOperation` cannot hold a number in the `data` of an `append`, and row 7 to one whose `op` cannot hold an unknown value.
 
 ### Test Steps and Assertions
 ```pseudo

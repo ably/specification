@@ -1071,7 +1071,7 @@ Reserved for `RealtimeObject` feature specification, see [objects-features](../o
   - `(RTMS8b)` If the write is not ephemeral, the SDK must set each of the `name`, `data` and `extras` of the _content_ to that of the `Message`, if that is not null.
 - `(RTMS9)` `MessageStream#patch` function:
   - `(RTMS9a)` Takes a `Message`, whose `patches` ([TM2v](#TM2v)) hold the changes to make, and an optional `MessageOperation`. The `serial` of the `Message` is ignored.
-  - `(RTMS9b)` If `RealtimeChannel#patchMessage` would not send the `patches` per [MPD3b](#MPD3b), `patch` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400, whether or not the write is ephemeral.
+  - `(RTMS9b)` If `RealtimeChannel#patchMessage` would not send the `patches` per [MPD3b](#MPD3b) or [MPD3f](#MPD3f), `patch` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400, whether or not the write is ephemeral.
   - `(RTMS9c)` If the write is not ephemeral, the SDK must apply the `patches` to the _content_ as `Message.applyPatch` ([TM9](#TM9)) applies a patch whose `patches` are those of the `Message` to a message whose `data` and `extras` are those of the _content_, and set the `data` and `extras` of the _content_ to those of the result. If `Message.applyPatch` would fail per [TM9e](#TM9e), `patch` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400.
   - `(RTMS9d)` The SDK must send the `name`, `data` and `extras` of the `Message` with the write, but must not apply them to the _content_.
   - `(RTMS9e)` If the write is ephemeral, the SDK must not change the _content_.
