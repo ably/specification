@@ -10,6 +10,7 @@ Each model is the spec as written. A model explores every interleaving of client
 - `PresenceSync.tla` models the presence set: live PRESENCE, SYNC sequences, the newness check, residual members and the events subscribers see.
 - `MessageStream.tla` models a `MessageStream`: sequenced writes to one message, repairs after a failed write, and `abort`, against Ably's handling of `version.sequence`.
 - `AITurns.tla` models AI Transport turns on one channel: tabs posting turns and stopping them, agents publishing each turn and hearing cancels, and the chat transport handing each reply its turn's chunks. AI Transport has no spec yet, so this model follows the 2.0 draft of `ably-ai-transport-js` instead.
+- `AIReconcile.tla` models how a page joins the conversation an application stores with what the channel holds, by rewinding the channel to a stored serial, as the 2.0 draft of `ably-ai-transport-js` shows it.
 
 ## How the models are organised
 
@@ -617,3 +618,89 @@ This needs two agents, or an agent and whatever publishes `error` for it, to con
 - The publish of `abort` always succeeds. In the draft it is best effort, and a turn without a terminal chunk stays open until the next `start`.
 - The cancel and the backend's queue follow one reasonable pattern, and an application can build them differently. The findings are about that pattern, and about the transport's rule that a reply takes the next `start` chunk.
 - The configs use two turns and one tab, or two tabs without `CrossOrder`.
+
+## AIReconcile
+
+`AIReconcile.tla` models how a page shows a conversation that is partly in the application's store and partly only on the channel. AI Transport 1.x did this in the SDK, by matching the echo of the user's own message against an optimistic copy. The 2.0 draft has no conversation of its own, and the page shows the user's prompt only when the channel delivers it, so there is nothing to match. What is left is joining the store with the channel. The model follows the pattern the README's "Catching up from a stored serial" section and its minimal demo give:
+
+- The tab publishes the user's prompt on the channel, then posts it to the backend with the serial the publish returned.
+- When the request arrives, the backend records the prompt and an empty placeholder for its reply, with the prompt's serial. Once the reply's pipe resolves, it records the reply, with the serial of the reply's last message. The stored serial only moves forward.
+- When the agent can't finish a reply, it publishes `abort`, and the placeholder stays empty. In the demo that happens when the model call fails, or when the tab that asked closes and the request is aborted.
+- A page reads the store and shows what it holds. It then attaches the channel with `rewind` set to the stored serial, or with no rewind when nothing is stored. A prompt it receives goes in the list by id. A `start` resets the reply's place in the list and opens the reply's stream, and the reply's text goes through that stream.
+
+A reply is `start`, one text message that one patch appends to, and `finish`. The model counts text in deltas.
+
+`Ingest` and `RewindAll` are proposed fixes, with `FALSE` meaning the demo as written. `Wait` and `MayAbort` choose how the user and the agent behave:
+
+- `Wait` says when the next prompt can be sent. With `"stored"`, that is once the backend has recorded the previous turn. With `"ended"`, it is once the previous turn's last message is on the channel, as for one tab whose composer is held while a reply streams. With `"any"`, it is at any time, as from a second tab. One tab can also do this before the reply's first chunk arrives, since the composer is held only while a chunk has arrived and the reply is still running.
+- `MayAbort`: the agent can stop before `finish`.
+- `Ingest`: one writer records the channel into the store in channel order, and moves the stored serial only to a point where no reply is open.
+- `RewindAll`: a page with nothing stored rewinds the whole channel, rather than attaching with no rewind.
+
+| Property | Kind | Meaning |
+|---|---|---|
+| `NothingLost` | invariant | once a page has read everything on the channel, it shows every prompt, and every reply with all the text the channel holds for it |
+| `NoExtraText` | invariant | a page never shows more of a reply than the channel holds |
+| `ReplyAfterPrompt` | invariant | a page shows a reply only after the prompt it answers |
+
+### How Ably's server behaves
+
+- `rewind` set to a serial starts after that message's place in the channel's order, in the region the page is connected to. It delivers what comes after it, in that order, and then live messages, with no gap and no duplicate between the two.
+- A message that was appended to comes once, as one update with its content so far, at the place of its latest version. Appends after the attach arrive as patches.
+- Right after the rewind point, appends to a message created at or before the serial are skipped. Further on, they are delivered as an update.
+- A rewind delivers at most 1,000 messages, and keeps the newest when there are more.
+
+The model has one region, where a serial is a position in the channel's order. Serials are stamped from each region's clock, so with publishers in different regions this holds only while the clock skew between regions is smaller than the time a message takes to cross between them. The server makes the same assumption.
+
+### Results
+
+| Config | What it checks | Result | Distinct states |
+|---|---|---|---|
+| `AIReconcile_first_prompt` | the demo as written, one tab that waits for each turn to be stored | **fails `NothingLost`** (4-state trace) | |
+| `AIReconcile_one_tab` | as `first_prompt`, with `RewindAll` | passes | 804 |
+| `AIReconcile_record_lag` | one tab that sends once the reply has ended, before it is recorded | **fails `NothingLost`** (11-state trace) | |
+| `AIReconcile_abort` | one tab that waits for each turn to be stored, with aborts | **fails `NothingLost`** (10-state trace) | |
+| `AIReconcile_two_tabs` | prompts sent at any time | **fails `NothingLost`** (6-state trace) | |
+| `AIReconcile_fixed` | `Ingest` and `RewindAll`, with prompts sent at any time and aborts | passes | 1,995,247 |
+
+The four failing configs other than `first_prompt` turn `RewindAll` on, so each one shows a separate finding.
+
+What held up: no config fails `NoExtraText` or `ReplyAfterPrompt`. The page never shows a reply's text twice, even when the rewind replays a reply whose placeholder the store holds, and never shows a reply above its prompt. When one tab sends a turn only after the previous one has been stored, and the agent always finishes, the page shows the whole conversation, given `RewindAll` (`AIReconcile_one_tab`).
+
+### Finding: a page that opens before anything is stored misses the first prompt
+
+`AIReconcile_first_prompt` fails `NothingLost` in 4 states. The tab publishes the conversation's first prompt, and its request is still on the way to the backend. A second tab opens the conversation and finds nothing stored, so it attaches with no rewind and never receives the prompt. It then shows the reply live, without the prompt it answers.
+
+`RewindAll` fixes it. A page with nothing stored rewinds the whole channel, for example by message count, or reads the channel's history.
+
+### Finding: a stopped reply is lost once the next turn is stored
+
+`AIReconcile_abort` fails `NothingLost` in 10 states:
+
+1. The agent publishes part of turn 1's reply and stops. In the demo, that happens when the model fails or the tab that asked is closed. The store holds an empty placeholder for it.
+2. The user sends turn 2, and the backend stores it, with the serial of turn 2's prompt.
+3. A page loads, and rewinds from turn 2's prompt. Turn 1's reply comes before it on the channel and is empty in the store, so the page shows an empty reply.
+
+The demo's comment says that a page fills a cancelled reply's placeholder from the channel. That holds only until the next prompt is stored. After that, every page shows the reply as empty.
+
+### Finding: a reply that ends just before the next prompt can be lost
+
+`AIReconcile_record_lag` fails `NothingLost` in 11 states. It is the same gap as an abort, but for a reply that finished. The backend records a reply only once its pipe resolves. The tab sees `finish` at about the same time, so the user can send the next prompt before the reply is recorded. The backend stores the new prompt's serial while the store holds only an empty placeholder for the reply before it. A page that loads before that reply is recorded rewinds past it. A real store write takes time, but this window is short.
+
+### Finding: two turns at once can lose a prompt or a reply
+
+`AIReconcile_two_tabs` fails `NothingLost` in 6 states. Two tabs publish a prompt each, and the second request reaches the backend first. The store then holds the second turn with its serial, and a page that loads now rewinds past the first prompt. When the first request arrives, the backend stores it, but the page has already read the store, so it never shows the first prompt.
+
+The requests don't need to cross. If turn 2 is sent while turn 1's reply is streaming, a page that loads after turn 2 is stored rewinds from turn 2's prompt. It misses turn 1's `start`, so it shows none of turn 1's text, even after turn 1 is stored.
+
+The demo stores a serial that only moves forward. That only works if the store holds everything on the channel up to that serial, and with two turns in flight it doesn't. The same holds for an application that stores the serial of each prompt and each finished reply, as the README describes.
+
+`Ingest` fixes all three findings. The store is written in channel order by one writer, such as a server that subscribes to the channel, and the stored serial moves only to a point where no reply is open. A page then rewinds from a point where the store holds everything before it. Having the backend publish and record each prompt, one at a time per conversation, puts prompts in the store in channel order. It doesn't fix the abort and record-lag findings, or a reply that is still running when the next prompt is stored.
+
+### Limits
+
+- A page reads the store once. The demo reads it again and remounts the page after the channel loses continuity, and the model treats that the same as a new page load.
+- The model has one region, and doesn't model the rewind limit of 1,000 messages. A conversation with more than 1,000 messages after the stored serial loses its oldest.
+- A reply is one text message with one append. Tool calls and several text messages work the same way, but aren't modelled.
+- The `useChat` transport doesn't use a rewind. It reads history back to the latest turn, and an application gives `useChat` its stored messages. That join looks to have a gap of its own, which this model doesn't check. A turn that ends after the page reads the store, but before the transport reads the channel, is neither in the stored messages nor running. `reconnectToStream` then returns `null`, and the reply isn't shown until the next reload.
+- The configs use two turns and one page.
