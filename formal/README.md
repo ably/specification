@@ -9,6 +9,7 @@ Each model is the spec as written. A model explores every interleaving of client
 - `ChannelState.tla` models the channel state machine: `attach()`, `detach()`, the ATTACH/DETACH exchange, timeouts, server DETACHED, transport loss and connection SUSPENDED.
 - `PresenceSync.tla` models the presence set: live PRESENCE, SYNC sequences, the newness check, residual members and the events subscribers see.
 - `MessageStream.tla` models a `MessageStream`: sequenced writes to one message, repairs after a failed write, and `abort`, against Ably's handling of `version.sequence`.
+- `AITurns.tla` models AI Transport turns on one channel: tabs posting turns and stopping them, agents publishing each turn and hearing cancels, and the chat transport handing each reply its turn's chunks. AI Transport has no spec yet, so this model follows the 2.0 draft of `ably-ai-transport-js` instead.
 
 ## How the models are organised
 
@@ -30,7 +31,7 @@ echo "bee4a54f3ee3d4afc347c3240ec2d9e93b075104  tla2tools.jar" | shasum -a 1 -c 
 TLA2TOOLS_JAR=$PWD/tla2tools.jar ./check.sh
 ```
 
-`check.sh` needs Java 11 or later. It runs every config, in about two minutes, and checks each outcome against the one documented on the config's first line. To run some configs only, name them: `./check.sh ChannelState_*.cfg`. For a failing config, the number of distinct states depends on when a worker reaches the violation, so it varies a little between runs.
+`check.sh` needs Java 11 or later. It runs every config, in about four minutes, and checks each outcome against the one documented on the config's first line. To run some configs only, name them: `./check.sh ChannelState_*.cfg`. For a failing config, the number of distinct states depends on when a worker reaches the violation, so it varies a little between runs.
 
 ## RealtimePublish
 
@@ -507,3 +508,112 @@ Ably's server can need the third attempt, though. A 40901 can report the sequenc
 - Outcomes arrive in the order the writes were sent, so RTMS12a's handling of a write that fails before it is sent is not exercised.
 - A NACKed write that applies late can apply at any later moment, and `Reorder` swaps any two messages next to each other. On Ably's server, both need a before-publish rule, which mostly holds back creates and updates.
 - The configs use three or four writes and at most three faults.
+
+## AITurns
+
+`AITurns.tla` models AI Transport turns on one conversation channel: how a turn starts and ends, how Stop cancels one, and how a tab's chat transport hands each reply the chunks of its turn. AI Transport has no spec yet, so the model follows the 2.0 draft of `ably-ai-transport-js` ([#439](https://github.com/ably/ably-ai-transport-js/pull/439) and the stack below it): the Vercel chat transport and its turn reader in the tab, and the agent adapter's pipe in the agent.
+
+In 2.0 a turn is a run of chunks on the channel, from a `start` chunk to the first terminal chunk after it: `finish`, `abort` or `error`. The SDK has no cancel of its own. Stopping the agent, and running one turn at a time, are the application's job, and the model follows the pattern the README and the transport's documentation give:
+
+- `sendMessages` opens a reply that waits for the next `start` chunk, then posts the turn to the backend. The transport is reading the channel before it posts.
+- Stop calls `useChat`'s `stop()`, which ends the reply in this tab, and publishes a `cancel` on the channel without waiting for it.
+- The backend runs the agent past the request, and starts a turn only once the previous turn has published its terminal chunk, in the order the requests arrived.
+- The agent subscribes to the channel for cancels before it publishes anything. When it hears one, its pipe publishes nothing more and rejects, and the agent publishes `abort`.
+
+A turn's chunks are `start`, one `text` and `finish`. A stream of deltas is one message on the channel, so one `text` chunk stands for it.
+
+`Tagged`, `TagCancel` and `Rewind` are proposed fixes, with `FALSE` meaning the 2.0 draft. The other switches choose how the application, the server and the user behave:
+
+- `Tagged`: a reply takes only its own turn's chunks, by an id the request carries and every chunk repeats. AG-UI's client already does this with `runId`, and the demo agent already puts the prompt's id on every message of a turn as a header.
+- `TagCancel`: a `cancel` names its turn, and an agent acts only on its own.
+- `Rewind`: an agent that subscribes also reads the cancels published before it subscribed, by a rewind or a history read.
+- `EarlyAttach`: an agent subscribes as soon as its request arrives, while an earlier turn may still be running. Otherwise it subscribes once its turn may run.
+- `CrossOrder`: a subscriber may receive two publishers' messages in an order other than the channel's (see below).
+- `MayFail`: an agent can fail at any point before its pipe resolves, and `error` is published for it.
+- `MayStop`: the user can press Stop.
+
+| Property | Kind | Meaning |
+|---|---|---|
+| `ReplyOwnTurn` | invariant | a reply shows the turn its tab posted, not another |
+| `ReplyPure` | invariant | a reply holds the chunks of one turn only |
+| `CancelRightTurn` | invariant | a cancel stops only the turn the user stopped |
+| `NoLostCancel` | invariant | a turn that was stopped before its agent subscribed is not run to its end |
+| `RepliesEnd` | liveness | every reply ends, so `useChat` doesn't stay `submitted` or `streaming` |
+| `TurnsEnd` | liveness | every turn that is posted ends with a terminal chunk on the channel |
+
+### How Ably's server behaves
+
+- Each region gives the channel's messages an order, and every subscriber connected to that region receives them in it. The position of a message is fixed by the time its publisher receives the ACK.
+- A message published in another region joins that order when it arrives. So subscribers in two regions can receive two publishers' messages in different orders. This also holds when the second message was published only after the first was ACKed. One publisher's own messages arrive in order. With `CrossOrder` off, every publisher is on the same region.
+- A message that a tab publishes takes its place on the channel when it reaches Ably. Its request to the backend travels separately, so the two can arrive in either order.
+
+### Results
+
+| Config | What it checks | Result | Distinct states |
+|---|---|---|---|
+| `AITurns_no_stop` | one tab, three turns, no Stop, agents on different regions | passes, including liveness | 53 |
+| `AITurns_stop_send` | one tab, Stop then a second turn | **fails `ReplyOwnTurn`** (7-state trace) | |
+| `AITurns_stray_cancel` | one tab, Stop then a second turn | **fails `CancelRightTurn`** (8-state trace) | |
+| `AITurns_hang` | one tab, Stop then a second turn | **fails `RepliesEnd`** (19-state trace) | |
+| `AITurns_lost_cancel` | one tab, Stop before the agent subscribes | **fails `NoLostCancel`** (10-state trace) | |
+| `AITurns_cross_region` | one tab, agents on different regions | **fails `ReplyPure`** (14-state trace) | |
+| `AITurns_late_error` | one tab, no Stop, an agent that fails after `finish` | **fails `ReplyOwnTurn`** (13-state trace) | |
+| `AITurns_fixed` | `Tagged`, `TagCancel` and `Rewind`, with failures and cross-region order | passes, including liveness | 217,538 |
+| `AITurns_fixed_tabs` | as fixed, with two tabs sending at once, failures and `EarlyAttach` | passes | 16,525,963 |
+
+A larger run of the fixed design adds `CrossOrder` to `AITurns_fixed_tabs` and checks the same invariants. It passes, with 296,606,141 distinct states. It takes 29 minutes, so it isn't one of the configs `check.sh` runs.
+
+What held up: when one tab sends turns one after another and never presses Stop, every property holds in the 2.0 draft, including liveness, even with agents on different regions (`AITurns_no_stop`). The trouble starts when a turn is stopped and another is sent before the first one's chunks have all arrived, which is the normal way to use a Stop button. Two tabs or devices sending at once cause the same problems as Stop: with `Tabs = {1, 2}` and no Stop, the second tab's reply takes the first tab's turn.
+
+### Finding: a reply can show the turn before it
+
+`AITurns_stop_send` fails `ReplyOwnTurn` in 7 states:
+
+1. The user sends turn 1, then presses Stop before its `start` chunk has arrived. The reply ends in the tab, and the `cancel` is on its way.
+2. The user sends turn 2. Its reply waits for the next `start` chunk.
+3. Turn 1's agent hasn't heard the cancel yet, and publishes `start`.
+4. Turn 2's reply takes it, and shows turn 1's reply as the answer to the second prompt.
+
+If turn 1's agent then hears the cancel, it publishes `abort`, which ends turn 2's reply. Turn 2's own reply comes next, and no reply in the tab takes it.
+
+An `error` between turns ends every waiting reply, as the reply of an agent that failed before it streamed anything. `AITurns_late_error` shows that this needs no Stop. Turn 1 publishes `finish`, and the tab sends turn 2. Then the agent dies before it returns, and whatever runs it publishes `error` for turn 1. Turn 2's reply ends with turn 1's error.
+
+The transport's documentation says what a reply takes: the next `start` chunk on the channel. The window is the time between Stop and the stopped turn's `start` reaching the tab, which includes the request to the backend and the agent starting up. Stopping a turn that seems slow to start is common.
+
+`Tagged` fixes it. The transport puts an id in the request, the agent repeats it on every chunk of the turn, and a reply takes only chunks that carry its id. A waiting reply also ends at a terminal chunk with its id, for a turn stopped before its `start`. The demo agent already tags every message with the prompt's id, as `requestId`, and AG-UI's client already matches a run by its `runId`.
+
+### Finding: a cancel can stop the next turn
+
+`AITurns_stray_cancel` fails `CancelRightTurn` in 8 states. The user sends turn 1, presses Stop, and sends turn 2. The request for turn 2 reaches the backend first, its agent subscribes, and then the `cancel` arrives. The cancel names no turn, so turn 2's agent stops.
+
+The requests don't need to cross. `AITurns_hang` has them arrive in order:
+
+1. The user sends turn 1 and presses Stop. The `cancel` is delayed, for example while the tab's connection is down: the Pub/Sub SDK queues the publish and sends it after it reconnects.
+2. Turn 1 runs to its end without hearing it, and its `finish` reaches the tab.
+3. The user sends turn 2. Its agent subscribes, and then the `cancel` arrives. Turn 2's agent stops before its `start`, and publishes `abort`.
+4. A chunk between turns reaches no reply, so turn 2's reply waits for a `start` that never comes, and `useChat` stays `submitted` until the user presses Stop again. That fails `RepliesEnd`.
+
+With `EarlyAttach`, the agent of a queued turn also hears a cancel meant for the turn still running, so one Stop stops both.
+
+`TagCancel` fixes it: the cancel names its turn by the same id as `Tagged`, and an agent ignores a cancel for another turn. `Tagged` alone stops the hang, since turn 2's `abort` then ends its own reply, but turn 2 is still stopped.
+
+### Finding: a cancel published before the agent subscribes is lost
+
+`AITurns_lost_cancel` fails `NoLostCancel` in 10 states. The user presses Stop before the agent has subscribed, which is easy while the request is still on its way. The `cancel` is on the channel before the subscription, so the agent never hears it, and the turn runs to its end. The tab has already let go of it, but the model still produces the turn, and a tab that reloads shows it.
+
+`Rewind` fixes it: when the agent subscribes, it also reads the cancels published since the turn was posted, with a rewind or a history read, before it publishes anything. That needs `TagCancel`, or an old cancel would stop every later turn. Another fix is for the backend to keep the cancels it has received and check them before it starts a turn.
+
+### Finding: agents on different regions can mix two turns' chunks
+
+`AITurns_cross_region` fails `ReplyPure` in 14 states. Turn 1's agent publishes `abort`, and only then does turn 2's agent publish `start`, as the backend contract requires. But the two agents are connected to different regions, so the tab receives turn 2's `start` before turn 1's `abort`. Turn 2's reply begins at the `start`, and then turn 1's `abort` ends it.
+
+This needs two agents, or an agent and whatever publishes `error` for it, to connect to different Ably regions. A backend in one cloud region usually connects to one Ably region, but a backend spread over several regions, or a connection that falls back to another region, doesn't. The backend's rule, "start a turn only once the previous one has published its terminal chunk", doesn't order the chunks for a subscriber in another region. `Tagged` fixes this too: a reply drops chunks without its id.
+
+### Limits
+
+- A tab reads the channel from before its first turn. Joining a turn that is already running, with `reconnectToStream` after a reload, isn't modelled. That needs the history read, which returns messages in serial order rather than in the order the tab would have received them.
+- A stream of deltas is one `text` chunk, so the delta handling and repairs that `MessageStream` models are left out.
+- A turn's `error` tail (`finish-step` and `finish` after an `error`) isn't modelled.
+- The publish of `abort` always succeeds. In the draft it is best effort, and a turn without a terminal chunk stays open until the next `start`.
+- The cancel and the backend's queue follow one reasonable pattern, and an application can build them differently. The findings are about that pattern, and about the transport's rule that a reply takes the next `start` chunk.
+- The configs use two turns and one tab, or two tabs without `CrossOrder`.
