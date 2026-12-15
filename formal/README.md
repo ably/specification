@@ -11,6 +11,7 @@ Each model is the spec as written. A model explores every interleaving of client
 - `MessageStream.tla` models a `MessageStream`: sequenced writes to one message, repairs after a failed write, and `abort`, against Ably's handling of `version.sequence`.
 - `AITurns.tla` models AI Transport turns on one channel: tabs posting turns and stopping them, agents publishing each turn and hearing cancels, and the chat transport handing each reply its turn's chunks. AI Transport has no spec yet, so this model follows the 2.0 draft of `ably-ai-transport-js` instead.
 - `AIReconcile.tla` models how a page joins the conversation an application stores with what the channel holds, by rewinding the channel to a stored serial, as the 2.0 draft of `ably-ai-transport-js` shows it.
+- `AIContinuity.tla` models how the 2.0 draft's `useChat` transport joins history with live delivery, what it does when the channel loses continuity, and how a reloaded page picks the conversation up.
 
 ## How the models are organised
 
@@ -612,7 +613,7 @@ This needs two agents, or an agent and whatever publishes `error` for it, to con
 
 ### Limits
 
-- A tab reads the channel from before its first turn. Joining a turn that is already running, with `reconnectToStream` after a reload, isn't modelled. That needs the history read, which returns messages in serial order rather than in the order the tab would have received them.
+- A tab reads the channel from before its first turn. Joining a turn that is already running, with `reconnectToStream` after a reload, isn't modelled here. `AIContinuity` models it.
 - A stream of deltas is one `text` chunk, so the delta handling and repairs that `MessageStream` models are left out.
 - A turn's `error` tail (`finish-step` and `finish` after an `error`) isn't modelled.
 - The publish of `abort` always succeeds. In the draft it is best effort, and a turn without a terminal chunk stays open until the next `start`.
@@ -702,5 +703,138 @@ The demo stores a serial that only moves forward. That only works if the store h
 - A page reads the store once. The demo reads it again and remounts the page after the channel loses continuity, and the model treats that the same as a new page load.
 - The model has one region, and doesn't model the rewind limit of 1,000 messages. A conversation with more than 1,000 messages after the stored serial loses its oldest.
 - A reply is one text message with one append. Tool calls and several text messages work the same way, but aren't modelled.
-- The `useChat` transport doesn't use a rewind. It reads history back to the latest turn, and an application gives `useChat` its stored messages. That join looks to have a gap of its own, which this model doesn't check. A turn that ends after the page reads the store, but before the transport reads the channel, is neither in the stored messages nor running. `reconnectToStream` then returns `null`, and the reply isn't shown until the next reload.
+- The `useChat` transport doesn't use a rewind. It reads history back to the latest turn, and an application gives `useChat` its stored messages. That join has gaps of its own, which `AIContinuity` checks.
 - The configs use two turns and one page.
+
+## AIContinuity
+
+`AIContinuity.tla` models how the 2.0 draft's `useChat` transport reads a conversation's channel. It covers three things: how the transport joins history with live delivery, what it does when the channel loses continuity, and how a reloaded page picks the conversation up. `AIReconcile` covers the other pattern, rewinding the channel from a stored serial.
+
+The model follows the transport's code:
+
+- The transport keeps one reader per channel. The reader subscribes, attaches the channel if nothing else has, and reads history from the attach point back to the newest `start` chunk. It then takes the messages that arrived while it read history, and keeps the latest turn.
+- The chunk reader holds each text message's text and `version.serial`. It drops a delivery whose version it already holds, and a patch to a message it doesn't hold.
+- `sendMessages` opens a reply that waits for the next `start`. `reconnectToStream` replays the latest turn if it is still running, and otherwise returns `null`.
+- When the channel loses continuity, the reader is marked stale but goes on feeding the replies it has. That means the channel becomes SUSPENDED or FAILED, or ATTACHED without `resumed`. The next call replaces the stale reader and ends its replies as a stop. If the old reader attached the channel, the call also detaches the channel and attaches it again.
+
+The application follows the README's `useChat` example:
+
+- The backend runs turns one at a time. It records each finished reply before it starts the next turn, since it reads the conversation from its store.
+- A page reads the store when it loads, then mounts `useChat` with `resume: true`, which calls `reconnectToStream`.
+- A page sends a turn only once the previous turn has started on the channel. `AITurns` covers what happens when it hasn't.
+
+A turn is `start`, one text message that one or two patches append to, and `finish`. The model counts text in deltas.
+
+Switches:
+
+- `MaxLoss` and `MaxLoads`: how many times the channel can lose continuity, and how many times the page can reload.
+- `AppAttaches`: the application attaches the channel itself when the page mounts, so the transport can find it already attached.
+- `SameAttachment`: a loss can also be a discontinuity on an attachment that stays in place. Otherwise every loss ends with a fresh attachment.
+
+`FailOnLoss` and `RejoinFix` are proposed fixes, with `FALSE` and `"none"` meaning the code as written:
+
+- `FailOnLoss`: when the reader goes stale, it ends the replies it feeds with an error.
+- `RejoinFix`: `reconnectToStream` is told which turns the page's stored messages lack.
+  - With `"latest"`, it replays the latest turn if that is one of them, even if it has ended. Otherwise it waits for the next turn, if one is still to start.
+  - With `"all"`, it reads history back to the oldest turn the page lacks and gives the page every one of those turns that has ended. Then it joins a running turn or waits for the next one. After that reply ends, the page resumes again while it still lacks a turn.
+
+| Property | Kind | Meaning |
+|---|---|---|
+| `TextExact` | invariant | a reply holds one turn's text in order, with no delta twice or skipped |
+| `FinishedWhole` | invariant | a reply that ends with its turn's `finish` holds the turn's whole text |
+| `NoSilentLoss` | invariant | once the page is idle and every turn sent has ended, every turn shows on the page: from the store, as a whole reply, or as a reply that visibly stopped or failed |
+
+The model also defines `RightTurn`: a reply sent for a turn reads that turn. No config checks it, since `AITurns` covers it.
+
+### How Ably's server behaves
+
+- An attach without rewind starts at a point in the channel's order. History requested with `untilAttach` covers the messages up to and including that point. Live delivery starts after it. In one region there is no gap and no duplicate between the two.
+- History is not a snapshot at the attach point. A message that was appended to around the attach point can be left out, returned as it stood at the attach point, or returned with later appends. The model allows all three.
+- On each attachment, the first delivery of a message that has been appended to is the whole message. After that, appends arrive as patches. The server can also send the whole message at any time.
+- When a resume fails, the channel attaches again without `resumed`. The server may first replay some of what the client missed, as whole messages. The rest is never delivered.
+- After a discontinuity on an attachment that stays in place, the server goes on sending patches for messages it had already delivered on it. That holds even though the client missed the versions in between. This comes from reading the server's code; no test covers it.
+- When the server combines several appends, it gives them a single new version. The versions in between never exist, so history never returns one. The model's patches are the appends the server commits.
+
+The model has one region.
+
+### Results
+
+| Config | What it checks | Result | Distinct states |
+|---|---|---|---|
+| `AIContinuity_base` | one page that sends two turns, with no loss and no reload | passes | 55 |
+| `AIContinuity_lost_tail` | the channel loses continuity once, and attaches again on a fresh attachment | **fails `FinishedWhole`** (17-state trace) | |
+| `AIContinuity_same_attachment` | a loss that can be a discontinuity on the same attachment, checking `TextExact` only | **fails `TextExact`** (18-state trace) | |
+| `AIContinuity_reload` | the page reloads once | **fails `NoSilentLoss`** (20-state trace) | |
+| `AIContinuity_rejoin_latest` | as `reload`, with `RejoinFix` set to `"latest"` | **fails `NoSilentLoss`** (33-state trace) | |
+| `AIContinuity_fixed` | `FailOnLoss`, and `RejoinFix` set to `"all"`, with one loss on either kind of attachment and one reload | passes | 20,894 |
+| `AIContinuity_fixed_three_turns` | as `fixed`, with three turns, two losses and two reloads | passes | 435,790 |
+| `AIContinuity_fixed_app_attaches` | as `fixed`, with the application attaching the channel itself | **fails `TextExact`** (26-state trace) | |
+
+Each fix is needed. With `FailOnLoss` off, `fixed` fails `FinishedWhole`. With `RejoinFix` off, it fails `NoSilentLoss`.
+
+What held up: when the transport attaches the channel itself, its join of history and live delivery is sound. In `fixed`, no reply shows a delta twice or skips one, whichever version history returns for a message appended to around the attach point, and wherever the server sends a whole message instead of a patch. The chunk reader's version check does that work: history can overlap live delivery, and the reader drops what it already holds. A turn that is running when the page loads is rejoined from its `start`.
+
+### Finding: a reply can finish without the text sent while the channel was out
+
+`AIContinuity_lost_tail` fails `FinishedWhole` in 17 states:
+
+1. A tab sends turn 1, and its reply has the turn's `start`.
+2. The channel loses continuity. Meanwhile, the agent publishes the turn's text message and its patch, and neither is delivered.
+3. The channel attaches again without resuming. The reader is stale, but it still feeds the reply. Then `finish` arrives, and the reply ends as finished, with no text.
+
+`useChat` shows an empty reply, as finished and with no error, until the page reloads. The transport's documentation says a reply "may miss chunks" when the channel loses continuity, and this is what that looks like. Text that keeps streaming after the re-attach is recovered, because the first delivery of a message on a fresh attachment is the whole message. Text whose message gets no further patch after the re-attach is lost. So is a whole chunk published while the channel was out, such as a tool call.
+
+`FailOnLoss` fixes it. When the reader goes stale, it ends the replies it feeds with an error, as the AG-UI client already does with `SessionContinuityNotGuaranteed`. `useChat` shows the reply as failed, and the next call reads the channel again. A gentler fix would read the channel again and carry the reply on from where it got to, but the model doesn't check that.
+
+### Finding: after a discontinuity, a reply can skip text in the middle
+
+`AIContinuity_same_attachment` fails `TextExact` in 18 states. The reply has delta 1 when the attachment has a discontinuity, and delta 2's patch is never delivered. The server sends delta 3 as a patch, because this attachment has already delivered the message. Its version is newer than the one the chunk reader holds, so the reader appends it. The reply shows deltas 1 and 3 without 2, and carries on as if nothing were missing.
+
+The chunk reader checks only that a version is newer than the one it holds, not that it follows it. `FailOnLoss` covers this case too, since the reader is stale by then. The server could also send the whole message for the first append after a discontinuity, as it does on a new attachment.
+
+### Finding: a turn that ends while the page loads is not shown
+
+`AIContinuity_reload` fails `NoSilentLoss` in 20 states:
+
+1. A tab sends turn 1, and the agent starts it.
+2. The page reloads and reads the store while turn 1 is running, so the store doesn't hold turn 1's reply.
+3. Turn 1 ends before the transport attaches the channel.
+4. `reconnectToStream` reads history, finds that the latest turn has ended, and returns `null`.
+
+The page shows turn 1's reply neither from the store nor from the channel. It appears only after another reload.
+
+A probe found the same result when the page reloads after sending a turn but before the agent publishes its `start`. `reconnectToStream` finds no turn running and returns `null`, and when the turn streams, no reply on the page reads it.
+
+`RejoinFix` set to `"latest"` fixes both cases. `useChat` passes `reconnectToStream` only the chat's id, so the transport would need to be told which turns the page lacks, through an option or a call from the page.
+
+### Finding: replaying the latest turn isn't enough
+
+`AIContinuity_rejoin_latest` fails `NoSilentLoss` in 33 states:
+
+1. The page shows turn 1's reply and sends turn 2.
+2. The page reloads and reads the store before the backend has recorded turn 1.
+3. While the page loads, turn 2 runs to the end.
+4. The store as read lacks both turns. `reconnectToStream` replays turn 2, the latest, and turn 1 shows nowhere.
+
+There is a second way to get here. Once a reply has failed or stopped, the user can send the next turn while the previous one is still running. A page that reloads then can lack both a running turn and one that hasn't started.
+
+`RejoinFix` set to `"all"` fixes this, and `AIContinuity_fixed` passes with it. `useChat` resumes one assistant message, so giving the page earlier turns needs a way to add messages, such as `setMessages`. The other way is the `AIReconcile` pattern, where the page rewinds from a serial the store holds everything up to.
+
+### Finding: an application that attaches the channel itself can lose text in the middle
+
+`AIContinuity_fixed_app_attaches` fails `TextExact` in 26 states, with both fixes on:
+
+1. The application attaches the channel when the page mounts, while turn 1 is running.
+2. The first delivery of the turn's text message on this attachment is the whole message, with deltas 1 and 2. It reaches only the application's listener, because the transport hasn't subscribed yet.
+3. The transport subscribes. History, read from the application's attach point, returns the message as it stood there, with delta 1.
+4. The next patch carries delta 3, and the transport appends it. The reply shows deltas 1 and 3.
+
+The transport's documentation already says to leave the first attach to the transport, because history reaches back only to where the channel attached. This finding shows that the cost is worse than missing messages: text can be missing from the middle of a reply that otherwise looks whole. The fixes don't cover it. The transport logs a warning when it finds the channel already attached, and could refuse to read such a channel, or detach and attach it again.
+
+### Limits
+
+- The model has one region. With publishers in more than one region, history may return a message that is also delivered live. The chunk reader's version check would drop the second copy of a text message, but not of a `start` or `finish`.
+- The model doesn't model history for messages older than the server's recent window, about two minutes or 1,000 messages. Older messages come from storage, which can lag behind. A text message served from there can be older than what was already delivered. If no further patch arrives, the reply keeps the older text.
+- A turn is one text message. Tool calls, several text messages, and turns that end with `abort` or `error` aren't modelled.
+- A failed attach or history read isn't modelled, and neither is Stop.
+- The configs use one page, and two turns, or three in one config.
