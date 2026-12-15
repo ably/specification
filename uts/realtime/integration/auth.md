@@ -188,7 +188,7 @@ AWAIT client.close()
 
 Tests that:
 1. A JWT with a clientId allows connection with matching clientId
-2. A JWT with a clientId rejects connection with mismatched clientId
+2. A JWT with a clientId rejects connection with mismatched clientId: the connection enters FAILED with error code 40102
 
 ### Test 1: Matching clientId succeeds
 
@@ -241,14 +241,8 @@ auth_callback = FUNCTION(params):
     client_id: "token-client-id",
     ttl: 3600000
   )
-```
 
-#### Test Steps
-```pseudo
-# ClientOptions constructor should reject mismatched clientId
-# The clientId in options ("wrong-client-id") doesn't match the token's clientId
-# This is validated client-side per RSA7
-EXPECT THROW creating Realtime(options: ClientOptions(
+client = Realtime(options: ClientOptions(
   authCallback: auth_callback,
   clientId: "wrong-client-id",
   endpoint: "nonprod:sandbox",
@@ -256,10 +250,18 @@ EXPECT THROW creating Realtime(options: ClientOptions(
 ))
 ```
 
+#### Test Steps
+```pseudo
+# The clientId in options ("wrong-client-id") doesn't match the token's
+# clientId ("token-client-id"). The constructor has no token to compare
+# against, so it does not throw: the server detects the mismatch when the
+# client connects, and the connection fails.
+client.connect()
+AWAIT_STATE client.connection.state == FAILED
+```
+
 #### Assertions
 ```pseudo
-# Note: The mismatch is detected client-side when the token is obtained.
-# The exact behavior depends on implementation: it may throw during
-# authorize() or during token validation. The key assertion is that
-# the connection enters FAILED state with error code 40102.
+ASSERT client.connection.state == FAILED
+ASSERT client.connection.errorReason.code == 40102
 ```

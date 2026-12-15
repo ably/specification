@@ -23,8 +23,10 @@ BEFORE ALL TESTS:
   api_key = app_config.keys[0].key_str
   app_id = app_config.app_id
 
-  # Key at index 3 has subscribe-only capability: {"*":["subscribe"]}
-  subscribe_only_key = app_config.keys[3].key_str
+  # Key at index 1 is restricted to the "cansubscribe:*", "canpublish:*",
+  # "canpublish:andpresence", "pushenabled:*" and "pushenabled:admin:*"
+  # channels; it grants nothing on any other channel
+  restricted_key = app_config.keys[1].key_str
 
 AFTER ALL TESTS:
   DELETE https://sandbox.realtime.ably-nonprod.net/apps/{app_id}
@@ -136,13 +138,20 @@ attach to a channel for which it lacks permission, the server responds with a
 channel-scoped ERROR and the channel transitions to FAILED with the appropriate
 error code.
 
+The channel name is outside every channel the restricted key's capability
+names, so the key grants no operation on it at all, attach included. (A key
+that can attach but lacks `publish` is a different case: the attach succeeds
+and the publish is refused with a NACK; see
+`realtime/integration/RTN7a/publish-without-capability-nacked-0` in
+`channel_publish_test.md`.)
+
 ### Setup
 ```pseudo
-channel_name = "publish-not-allowed-" + random_id()
+# Outside every channel the restricted key's capability names
+channel_name = "attach-RTL14-" + random_id()
 
-# Use key with subscribe-only capability
 client = Realtime(options: ClientOptions(
-  key: subscribe_only_key,
+  key: restricted_key,
   endpoint: "nonprod:sandbox",
   autoConnect: false,
   useBinaryProtocol: false
@@ -156,19 +165,20 @@ AWAIT_STATE client.connection.state == CONNECTED
 ```pseudo
 channel = client.channels.get(channel_name)
 
-# Attach succeeds (subscribe-only key can attach to any channel)
-AWAIT channel.attach()
-ASSERT channel.state == ATTACHED
-
-# Publish should fail — key lacks publish capability
-AWAIT channel.publish(name: "test", data: "data") FAILS WITH error
+# The server answers the ATTACH with a channel-scoped ERROR
+AWAIT channel.attach() FAILS WITH error
 ```
 
 ### Assertions
 ```pseudo
-ASSERT error IS NOT NULL
 ASSERT error.code == 40160
 ASSERT error.statusCode == 401
+
+# The channel transitioned to FAILED with errorReason set
+ASSERT channel.state == FAILED
+ASSERT channel.errorReason IS NOT NULL
+ASSERT channel.errorReason.code == 40160
+ASSERT channel.errorReason.statusCode == 401
 
 # Connection should remain connected (channel-scoped error)
 ASSERT client.connection.state == CONNECTED
