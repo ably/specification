@@ -34,6 +34,19 @@
 (*  - outcomes arrive in the order the writes were sent, so RTMS12a's     *)
 (*    buffering of out-of-order outcomes is not needed;                    *)
 (*  - argument checks, encoding and cipher checks (RTMS6b3) are left out. *)
+(*                                                                         *)
+(* With Subs > 0, subscribers read the message as AI Transport's chunk    *)
+(* reader does (src/core/client/event-reader.ts in ably-ai-transport-js). *)
+(* Ably delivers each write it stores, in the order it stores them, under *)
+(* a version that grows with each. It delivers an append as the text it   *)
+(* adds, or, at any time, as the whole message at that version; anything *)
+(* else, a repair included, as the whole message. A subscriber that joins *)
+(* late may read the message from history, and its first delivery is the *)
+(* whole message. The reader drops a delivery whose version is not newer *)
+(* than the one it has read, and a patch to a message it does not hold.   *)
+(* It hands on the text a delivery adds. A whole message whose text does  *)
+(* not begin with the text it has read replaces that text with a warning, *)
+(* and hands on nothing.                                                   *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, FiniteSets
 
@@ -44,6 +57,8 @@ CONSTANTS
                      \*                val |-> a token, eph |-> BOOLEAN]
     MaxFaults,       \* bound on server faults
     AllowAbort,      \* can the user call abort (RTMS18)?
+    AbortSends,      \* does abort send a message (RTMS18d)? AI Transport's
+                     \* writer calls abort without one
     AdoptLag,        \* how far Ably's stored sequence is ahead of the
                      \* version.sequence the stream was adopted at (RTL35e);
                      \* 0 for a stream that is up to date
@@ -53,7 +68,7 @@ CONSTANTS
     Reorder,         \* can Ably process a write ahead of the one sent before it,
                      \* while still sending their outcomes in the order sent?
     \* --- proposed changes ---
-    Fix              \* "none": the spec as written;
+    Fix,             \* "none": the spec as written;
                      \* "dupack": Ably's ACK says when a write was a duplicate
                      \*   (RTMS2c) and reports the stored sequence, and the
                      \*   stream treats a duplicate repair attempt as a 40901;
@@ -63,10 +78,14 @@ CONSTANTS
                      \*   abort one more than _lastSentSequence_;
                      \* "monotonic": the stream never lowers _storedSequence_
                      \*   to a sequence that a 40901 reports
+    \* --- subscribers ---
+    Subs             \* how many subscribers read the message: subscriber 1
+                     \* from its create, the others joining at any moment;
+                     \* 0 for none
 
 ASSUME Fix \in {"none", "dupack", "jump", "monotonic"}
 ASSUME LateApply \in BOOLEAN /\ MayOmitSequence \in BOOLEAN /\ AllowAbort \in BOOLEAN
-ASSUME Reorder \in BOOLEAN
+ASSUME Reorder \in BOOLEAN /\ AbortSends \in BOOLEAN /\ Subs \in Nat
 
 MaxAttempts == 3   \* RTMS13a
 None == -1         \* no sequence reported
@@ -97,12 +116,14 @@ VARIABLES
     \* --- server ---
     srv,          \* the stored message and ghost state, see InitSrv
     limbo,        \* writes NACKed without a sequence that may still apply
-    faults
+    faults,
+    \* --- subscribers ---
+    sub           \* each subscriber's reader, see InitSub
 
 clientVars == <<content, deleted, storedSeq, lastSent, unknown, writeCount,
                 confirmed, pending, held, repairNeeded, repairing, stopped,
                 aborted, attempts, attemptId, attemptSeq, covers>>
-vars == <<clientVars, toServer, toClient, srv, limbo, faults>>
+vars == <<clientVars, toServer, toClient, srv, limbo, faults, sub>>
 
 ApplyOp(c, op) ==
     CASE op.act = "append" -> c \o <<op.val>>
@@ -126,7 +147,14 @@ InitSrv ==
      appliedR  |-> {},        \* ghost: repair attempts that applied
      swallowed |-> FALSE,     \* ghost: an attempt was acknowledged without
                               \* ever having applied, before any abort
-     abortDone |-> FALSE]     \* ghost: the abort's message applied
+     abortDone |-> FALSE,     \* ghost: the abort's message applied
+     \* kept only when Subs > 0:
+     V         |-> 0,         \* the version of the stored message; the
+                              \* create is version 0
+     out       |-> <<>>]      \* the deliveries to subscribers, in order:
+                              \* [v, kind |-> "patch" | "whole" | "delete",
+                              \*  tail (the text an append adds),
+                              \*  text (the whole message at version v)]
 
 (* Does Ably apply m to the stored message s? (RTMS2b, RTMS2e) *)
 Applies(s, m) ==
@@ -134,7 +162,7 @@ Applies(s, m) ==
     \/ m.q = s.S + 1
     \/ Fix = "jump" /\ m.kind \in {"r", "a"} /\ m.q > s.S
 
-Stored(s, m) ==
+StoredOnly(s, m) ==
     CASE m.kind = "w" ->
             [s EXCEPT !.content  = ApplyOp(@, Script[m.id]),
                       !.del      = @ \/ Script[m.id].act = "delete",
@@ -146,6 +174,20 @@ Stored(s, m) ==
                       !.appliedR = @ \cup {m.id}]
       [] m.kind = "a" ->
             [s EXCEPT !.content = <<AbortVal>>, !.abortDone = TRUE]
+
+Stored(s, m) ==
+    LET t == StoredOnly(s, m)
+        k == CASE m.kind = "w" /\ Script[m.id].act = "append" -> "patch"
+               [] m.kind = "w" /\ Script[m.id].act = "delete" -> "delete"
+               [] OTHER                                       -> "whole"
+    IN IF Subs = 0 THEN t
+       ELSE [t EXCEPT !.V   = s.V + 1,
+                      !.out = Append(s.out,
+                                [v    |-> s.V + 1,
+                                 kind |-> k,
+                                 tail |-> IF k = "patch" THEN <<Script[m.id].val>>
+                                          ELSE <<>>,
+                                 text |-> t.content])]
 
 (* Ably's handling of m: the new stored message, and the outcome. track
    records a repair attempt acknowledged without having applied. *)
@@ -199,6 +241,35 @@ Attempt(ss, unk, n) ==
        /\ repairNeeded' = FALSE                                   \* RTMS13a
        /\ repairing' = TRUE
 
+(* A subscriber's reader. One that reads from the create holds the message
+   at version 0, as its first delivery. *)
+InitSub(fromCreate) ==
+    [joined |-> fromCreate,   \* attached to the channel
+     has    |-> fromCreate,   \* holds the message
+     text   |-> <<>>,         \* the text it has read
+     ver    |-> 0,            \* the version it has read up to
+     shown  |-> <<>>,         \* the text it has handed on: what the reply shows
+     pos    |-> 1,            \* the next delivery it receives
+     first  |-> FALSE,        \* its next delivery is the first on its attachment
+     warned |-> FALSE]        \* a whole message did not begin with its text
+
+IsPrefix(p, t) == Len(p) <= Len(t) /\ SubSeq(t, 1, Len(p)) = p
+
+(* The reader's handling of a whole message at version v holding t *)
+ReadWhole(st, v, t) ==
+    IF ~st.has
+    THEN [st EXCEPT !.has = TRUE, !.text = t, !.ver = v, !.shown = t]
+    ELSE IF v <= st.ver THEN st
+    ELSE IF IsPrefix(st.text, t)
+    THEN [st EXCEPT !.text = t, !.ver = v,
+                    !.shown = @ \o SubSeq(t, Len(st.text) + 1, Len(t))]
+    ELSE [st EXCEPT !.text = t, !.ver = v, !.warned = TRUE]
+
+(* The reader's handling of a patch at version v that appends x *)
+ReadPatch(st, v, x) ==
+    IF ~st.has \/ v <= st.ver THEN st
+    ELSE [st EXCEPT !.text = @ \o x, !.ver = v, !.shown = @ \o x]
+
 (* RTMS14 *)
 Stop ==
     /\ stopped' = TRUE
@@ -215,6 +286,7 @@ Init ==
     /\ attempts = 0 /\ attemptId = 0 /\ attemptSeq = 0 /\ covers = 0
     /\ toServer = <<>> /\ toClient = <<>>
     /\ srv = InitSrv /\ limbo = {} /\ faults = 0
+    /\ sub = [r \in 1..Subs |-> InitSub(r = 1)]
 
 -----------------------------------------------------------------------------
 (* The user *)
@@ -246,10 +318,12 @@ Abort ==
     /\ aborted' = TRUE
     /\ held' = <<>>                                          \* RTMS18c
     /\ LET q == IF Fix = "jump" THEN lastSent + 1 ELSE 0 IN
-       /\ toServer' = Append(toServer,
-            [kind |-> "a", id |-> 0, q |-> q,
-             content |-> <<>>, del |-> FALSE, covers |-> 0])
-       /\ lastSent' = IF Fix = "jump" THEN q ELSE lastSent
+       IF AbortSends
+       THEN /\ toServer' = Append(toServer,
+                 [kind |-> "a", id |-> 0, q |-> q,
+                  content |-> <<>>, del |-> FALSE, covers |-> 0])
+            /\ lastSent' = IF Fix = "jump" THEN q ELSE lastSent
+       ELSE UNCHANGED <<toServer, lastSent>>
     /\ UNCHANGED <<content, deleted, storedSeq, unknown, writeCount,
                    confirmed, pending, repairNeeded, repairing, stopped,
                    attempts, attemptId, attemptSeq, covers, toClient, srv,
@@ -383,14 +457,49 @@ LimboApply ==
          /\ srv' = Process(srv, m, FALSE).srv
     /\ UNCHANGED <<clientVars, toServer, toClient, faults>>
 
-Next ==
+-----------------------------------------------------------------------------
+(* Subscribers *)
+
+(* Subscriber r, which joined late, attaches. It may read the message from
+   history first, which gives the whole message as it is now. *)
+Join(r) ==
+    /\ ~sub[r].joined
+    /\ \E hist \in BOOLEAN:
+         LET st == [sub[r] EXCEPT !.joined = TRUE, !.pos = Len(srv.out) + 1,
+                                  !.first = TRUE]
+         IN sub' = [sub EXCEPT ![r] = IF hist THEN ReadWhole(st, srv.V, srv.content)
+                                      ELSE st]
+    /\ UNCHANGED <<clientVars, toServer, toClient, srv, limbo, faults>>
+
+(* Subscriber r receives its next delivery. Ably may send an append as the
+   whole message at its version, and must on the first delivery on an
+   attachment. The reader passes over a delete. *)
+Deliver(r) ==
+    /\ sub[r].joined /\ sub[r].pos <= Len(srv.out)
+    /\ LET e  == srv.out[sub[r].pos]
+           st == [sub[r] EXCEPT !.pos = @ + 1, !.first = FALSE]
+       IN \E whole \in IF e.kind = "patch" /\ ~sub[r].first THEN BOOLEAN ELSE {TRUE}:
+            sub' = [sub EXCEPT ![r] =
+                      CASE e.kind = "delete" -> st
+                        [] whole             -> ReadWhole(st, e.v, e.text)
+                        [] OTHER             -> ReadPatch(st, e.v, e.tail)]
+    /\ UNCHANGED <<clientVars, toServer, toClient, srv, limbo, faults>>
+
+StreamNext ==
     \/ Write \/ Abort
     \/ RecvWrite \/ RecvRepair \/ RecvAbort
     \/ ServerProcess \/ ServerReorder \/ ServerFail \/ LostAck \/ LimboApply
 
+Next ==
+    \/ StreamNext /\ UNCHANGED sub
+    \/ \E r \in 1..Subs : Join(r) \/ Deliver(r)
+
 Fairness ==
-    /\ WF_vars(ServerProcess)
-    /\ WF_vars(RecvWrite) /\ WF_vars(RecvRepair) /\ WF_vars(RecvAbort)
+    /\ WF_vars(ServerProcess /\ UNCHANGED sub)
+    /\ WF_vars(RecvWrite /\ UNCHANGED sub)
+    /\ WF_vars(RecvRepair /\ UNCHANGED sub)
+    /\ WF_vars(RecvAbort /\ UNCHANGED sub)
+    /\ \A r \in 1..Subs : WF_vars(Deliver(r))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -403,6 +512,7 @@ Del   == [act |-> "delete", val |-> "", eph |-> FALSE]
 Eph(v) == [act |-> "append", val |-> v, eph |-> TRUE]
 
 ThreeAppends   == <<Ap("a"), Ap("b"), Ap("a")>>
+FourAppends    == <<Ap("a"), Ap("b"), Ap("a"), Ap("b")>>
 WithEphemeral  == <<Ap("a"), Eph("b"), Ap("b")>>
 Mixed          == <<Ap("a"), Eph("b"), Ap("b"), Up("u")>>
 UpdateAppends  == <<Up("u"), Ap("a"), Ap("b")>>
@@ -451,4 +561,24 @@ AbortWins == srv.abortDone => srv.content = <<AbortVal>>
 Settles ==
     \A n \in 1..Len(Script) :
         (writeCount >= n) ~> (confirmed >= n \/ stopped \/ aborted)
+
+(* A subscriber that holds the message and has received every delivery. *)
+CaughtUp(r) == sub[r].has /\ sub[r].pos > Len(srv.out)
+
+(* The chunk reader's assumption: "the text a repair carries always begins
+   with the text delivered before it". *)
+RepairExtends == \A r \in 1..Subs : ~sub[r].warned
+
+(* A subscriber that has caught up shows the stored message. *)
+ShowsStored == \A r \in 1..Subs : CaughtUp(r) => sub[r].shown = srv.content
+
+(* Once every write is confirmed (flush or close has resolved), a subscriber
+   that has caught up shows what the stream wrote. *)
+ShowsWritten ==
+    (confirmed = writeCount /\ ~stopped /\ ~aborted) =>
+        \A r \in 1..Subs : CaughtUp(r) => sub[r].shown = content
+
+(* Every subscriber that holds the message ends up showing the stored message. *)
+SubscribersSettle ==
+    \A r \in 1..Subs : <>[](sub[r].has => sub[r].shown = srv.content)
 =============================================================================

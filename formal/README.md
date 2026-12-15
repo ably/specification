@@ -8,7 +8,7 @@ Each model is the spec as written. A model explores every interleaving of client
 - `LiveObjects.tla` models the LiveObjects objects sync and apply-on-ACK path for one counter.
 - `ChannelState.tla` models the channel state machine: `attach()`, `detach()`, the ATTACH/DETACH exchange, timeouts, server DETACHED, transport loss and connection SUSPENDED.
 - `PresenceSync.tla` models the presence set: live PRESENCE, SYNC sequences, the newness check, residual members and the events subscribers see.
-- `MessageStream.tla` models a `MessageStream`: sequenced writes to one message, repairs after a failed write, and `abort`, against Ably's handling of `version.sequence`.
+- `MessageStream.tla` models a `MessageStream`: sequenced writes to one message, repairs after a failed write, and `abort`, against Ably's handling of `version.sequence`. It also models subscribers reading the message as AI Transport's chunk reader does.
 - `AITurns.tla` models AI Transport turns on one channel: tabs posting turns and stopping them, agents publishing each turn and hearing cancels, and the chat transport handing each reply its turn's chunks. AI Transport has no spec yet, so this model follows the 2.0 draft of `ably-ai-transport-js` instead.
 - `AIReconcile.tla` models how a page joins the conversation an application stores with what the channel holds, by rewinding the channel to a stored serial, as the 2.0 draft of `ably-ai-transport-js` shows it.
 - `AIContinuity.tla` models how the 2.0 draft's `useChat` transport joins history with live delivery, what it does when the channel loses continuity, and how a reloaded page picks the conversation up.
@@ -33,7 +33,7 @@ echo "bee4a54f3ee3d4afc347c3240ec2d9e93b075104  tla2tools.jar" | shasum -a 1 -c 
 TLA2TOOLS_JAR=$PWD/tla2tools.jar ./check.sh
 ```
 
-`check.sh` needs Java 11 or later. It runs every config, in about four minutes, and checks each outcome against the one documented on the config's first line. To run some configs only, name them: `./check.sh ChannelState_*.cfg`. For a failing config, the number of distinct states depends on when a worker reaches the violation, so it varies a little between runs.
+`check.sh` needs Java 11 or later. It runs every config, in about five minutes, and checks each outcome against the one documented on the config's first line. To run some configs only, name them: `./check.sh ChannelState_*.cfg`. For a failing config, the number of distinct states depends on when a worker reaches the violation, so it varies a little between runs.
 
 ## RealtimePublish
 
@@ -398,8 +398,9 @@ Subscribers are never told it left. `LeaveFix` fixes this: emit the LEAVE once w
 - sending each write at once, numbered with `version.sequence` (RTMS11);
 - processing outcomes in order, confirming writes, and holding writes while a repair is needed or in progress (RTMS12, RTMS15, RTMS6e);
 - repairs: the attempt's numbering, retries on a 40901 that reports the stored sequence, and stopping the stream (RTMS13, RTMS14);
-- `abort`, which sends a message with no sequence (RTMS18);
-- a stream adopted at a stale sequence (RTL35e).
+- `abort`, which sends a message with no sequence (RTMS18), or, with `AbortSends` off, sends nothing;
+- a stream adopted at a stale sequence (RTL35e);
+- with `Subs` above 0, subscribers reading the message as AI Transport's chunk reader does (see [Subscribers](#subscribers)).
 
 The server follows RTMS2. A write numbered one more than the stored sequence applies. One not more than it is acknowledged without applying. One further ahead is refused with 40901, which may or may not report the stored sequence. A write with no sequence applies whatever the stored sequence is.
 
@@ -424,6 +425,10 @@ The constant `Fix` selects a proposed change, with `"none"` meaning the spec as 
 | `AbortWins` | invariant | once the abort's message applies, the message keeps it (RTMS18f) |
 | `AtMostTwoAttempts` | invariant | a repair never needs a third attempt |
 | `Settles` | liveness | every write is eventually confirmed, unless the stream stops or aborts, so `flush` and `close` don't hang |
+| `RepairExtends` | invariant | no subscriber receives a whole message, newer than what it has read, whose text doesn't begin with the text it has read |
+| `ShowsStored` | invariant | a subscriber that has received every delivery shows the stored message |
+| `ShowsWritten` | invariant | once every write is confirmed, a subscriber that has received every delivery shows what the stream wrote |
+| `SubscribersSettle` | liveness | every subscriber that holds the message ends up showing the stored message |
 
 ### How Ably's server behaves
 
@@ -448,6 +453,12 @@ MessageStream isn't designed for channels with a before-publish rule. On a chann
 | `MessageStream_abort_late` | late applies and `abort` | **fails `AbortWins`** (6-state trace) | |
 | `MessageStream_jump` | late applies, reordering and `abort`, with `"jump"` | passes, including liveness | 36,167 |
 | `MessageStream_stale_adopt` | a stream adopted one sequence behind | fails `ConfirmedApplied` (4-state trace): see below | |
+| `MessageStream_subscribers` | four appends and `abort` without a message, read by two subscribers, one joining late, with writes processed in order and no late applies | passes, including liveness | 268,896 |
+| `MessageStream_subscribers_late_apply` | as above, with late applies | **fails `RepairExtends`** (17-state trace) | |
+| `MessageStream_subscribers_reorder` | as above, with reordering | **fails `RepairExtends`** (15-state trace) | |
+| `MessageStream_subscribers_monotonic` | reordering, with `"monotonic"` | passes, including liveness | 326,763 |
+| `MessageStream_subscribers_jump` | three appends, late applies, reordering and `abort`, with `"jump"` | passes, including liveness | 286,569 |
+| `MessageStream_subscribers_abort_message` | `abort` with a message | fails `RepairExtends` (7-state trace): see below | |
 
 What held up: when Ably processes writes in order and a NACKed write never applies after a later one, every property holds, including liveness. That covers NACKs with and without a sequence, lost ACKs and resends, ephemeral writes, writes held during a repair, a repair sent as a delete, and `abort`. RTMS13g's claim that Ably never acknowledges an attempt without applying it holds in that case too.
 
@@ -500,7 +511,49 @@ Ably's server can need the third attempt, though. A 40901 can report the sequenc
 
 ### Observation: adopting a stale message drops writes silently
 
-`MessageStream_stale_adopt` adopts a message whose `version.sequence` is one behind Ably's stored sequence. The first write is numbered at or below the stored sequence, so Ably acknowledges it without applying it (RTMS2c), and the stream confirms it. RTMS1 assumes the stream is the only writer, so this is arguably out of scope. But a `Message` from history or from a subscription can be behind, and RTL35 doesn't warn about that. RTL35 or RTMS3b1 could say that `adoptMessageStream` needs the stored sequence, such as from the `message` of a stream whose `flush` has resolved. None of the fixes help here.
+`MessageStream_stale_adopt` adopts a message whose `version.sequence` is one behind Ably's stored sequence. The first write is numbered at or below the stored sequence, so Ably acknowledges it without applying it (RTMS2c), and the stream confirms it. RTMS1 assumes the stream is the only writer, so this is arguably out of scope. But a `Message` from history or from a subscription can be behind, and RTL35 doesn't warn about that. RTL35 or RTMS3b1 could say that `adoptMessageStream` needs the stored sequence, such as from the `message` of a stream whose `flush` has resolved. None of the fixes help here. AI Transport's agent adopts a stream this way after a handoff: it reads the message back with `getMessage` and passes it to `adoptMessageStream`. So the observation applies there if `getMessage` can return a version behind the stored one.
+
+### Subscribers
+
+With `Subs` above 0, subscribers read the message. Subscriber 1 reads it from its create. The others join at any moment, and may first read the message from history.
+
+They read it as AI Transport's chunk reader does (`src/core/client/event-reader.ts` in the 2.0 draft of `ably-ai-transport-js`). AI Transport's agent writes each stream of text deltas with a `MessageStream`: its create holds the first delta, and each later delta is a `patch` that appends to the text. The reader keeps, for each message, the text it has read and the version it has read up to. It hands on to the reply the text each delivery adds:
+
+- A whole message, newer than the version it holds, whose text begins with the text it holds: it hands on the rest.
+- A whole message whose text doesn't begin with the text it holds: it logs a warning, takes the new text, and hands on nothing. Its comment gives the reason: "the text a repair carries always begins with the text delivered before it".
+- A patch, newer than the version it holds, to a message it holds: it hands on the text the patch appends.
+- Anything not newer than the version it holds: nothing.
+
+What the model assumes of Ably's delivery:
+
+- Ably delivers each write it stores, in the order it stores them, each under a newer version. It delivers nothing for a write it refuses or acknowledges as a duplicate.
+- Ably delivers an append as the text it adds, or as the whole message at that version. It can send the whole message at any time, and does for the first delivery on an attachment. It delivers every other write, a repair included, as the whole message.
+
+AI Transport's writer calls `abort` without a message, so the subscriber configs turn `AbortSends` off, except `MessageStream_subscribers_abort_message`. They use appends only, which is all the writer makes.
+
+What held up: when Ably processes writes in order and a NACKed write never applies after a later one, every subscriber shows exactly what the stream wrote, including liveness (`MessageStream_subscribers`). That covers NACKs with and without a sequence, lost ACKs and resends, repairs, `abort`, a subscriber joining late with or without a history read, and Ably sending an append as the whole message. So on a channel without a before-publish rule, the reader's assumption holds.
+
+#### Finding: a repair can replace text that subscribers have shown
+
+`MessageStream_subscribers_reorder` fails `RepairExtends` in 15 states. The stream appends `a`, `b`, `a`:
+
+1. Ably processes `b` (sequence 2) ahead of `a` (sequence 1), as in `MessageStream_reorder`. The stream's repair, holding `ab`, is acknowledged as a duplicate without applying. Ably holds `a`, and the stream holds `ab`.
+2. The stream appends `a` as sequence 2. Ably applies it, so it holds `aa`, but the ACK is lost, and the resend is NACKed without a sequence.
+3. A subscriber reads `aa`.
+4. The stream repairs the message with `aba` as sequence 3, which Ably applies.
+5. The subscriber receives `aba`, which doesn't begin with `aa`. The reader logs a warning and hands on nothing, so the reply shows `aa`.
+
+The repair does what it should: Ably's message ends up holding what the stream wrote. But a subscriber that read the text in between keeps showing it, while a page that reads the message later shows `aba`. Steps 2 to 5 need only faults that a channel without a before-publish rule has. Step 1 needs the before-publish rule.
+
+`MessageStream_subscribers_late_apply` fails `RepairExtends` in 17 states in the same way, with late applies in place of reordering, as in `MessageStream_late_apply`.
+
+So the reader's assumption needs the stream never to lose text silently, which is what `MessageStream_reorder` and `MessageStream_late_apply` found it can do. The fixes for those carry over: `MessageStream_subscribers_monotonic` passes with reordering, and `MessageStream_subscribers_jump` passes with reordering and late applies.
+
+The reader's warning case can't do better within one reply: the reply has already shown the text, and the text deltas it hands on can only add to it. It could end the reply with an error instead, as `AIContinuity`'s `FailOnLoss` fix does when the reader loses continuity, so that `useChat` shows the reply as failed and the page can read the message again. The model doesn't check that change.
+
+#### Observation: `abort` with a message replaces the text
+
+`MessageStream_subscribers_abort_message` fails `RepairExtends` in 7 states. The stream appends `a` and then calls `abort` with a message holding `x`. A subscriber that has shown `a` receives `x`, and keeps showing `a`. This is what RTMS18d says `abort` does, so the reader's assumption holds only for streams whose `abort` has no message. AI Transport's writer passes none.
 
 ### Limits
 
@@ -510,6 +563,7 @@ Ably's server can need the third attempt, though. A 40901 can report the sequenc
 - Outcomes arrive in the order the writes were sent, so RTMS12a's handling of a write that fails before it is sent is not exercised.
 - A NACKed write that applies late can apply at any later moment, and `Reorder` swaps any two messages next to each other. On Ably's server, both need a before-publish rule, which mostly holds back creates and updates.
 - The configs use three or four writes and at most three faults.
+- Subscribers receive every delivery in order. A subscriber that misses one on the same attachment, or reads history that overlaps live delivery, is `AIContinuity`'s case. The subscriber configs use appends only, and ephemeral writes, which Ably delivers without storing, are not delivered to them.
 
 ## AITurns
 
@@ -614,7 +668,7 @@ This needs two agents, or an agent and whatever publishes `error` for it, to con
 ### Limits
 
 - A tab reads the channel from before its first turn. Joining a turn that is already running, with `reconnectToStream` after a reload, isn't modelled here. `AIContinuity` models it.
-- A stream of deltas is one `text` chunk, so the delta handling and repairs that `MessageStream` models are left out.
+- A stream of deltas is one `text` chunk, so the delta handling and repairs that `MessageStream` models are left out. `MessageStream` also checks how a tab reads them.
 - A turn's `error` tail (`finish-step` and `finish` after an `error`) isn't modelled.
 - The publish of `abort` always succeeds. In the draft it is best effort, and a turn without a terminal chunk stays open until the next `start`.
 - The cancel and the backend's queue follow one reasonable pattern, and an application can build them differently. The findings are about that pattern, and about the transport's rule that a reply takes the next `start` chunk.
