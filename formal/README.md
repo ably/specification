@@ -430,6 +430,8 @@ The two faults that break the spec are what Ably's realtime service does today, 
 - On a channel with a before-publish rule, such as moderation, Ably doesn't keep the order of publishes. The rule receives creates and updates but not appends, so an append can reach the sequence check ahead of an update sent before it. That is `Reorder`, and it needs no timeout or other fault.
 - If the rule also takes longer than the ACK timeout, Ably NACKs the update with 50003 and may then apply it after the append was refused. That is `LateApply`.
 
+MessageStream isn't designed for channels with a before-publish rule. On a channel without one, the server behaves as `MessageStream_baseline` assumes, and every property holds. The spec should say that a MessageStream needs a channel with no before-publish rule. The findings below show what goes wrong without that, and the fixes that would make it safe there.
+
 ### Results
 
 | Config | What it checks | Result | Distinct states |
