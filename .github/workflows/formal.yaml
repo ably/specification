@@ -1,0 +1,145 @@
+name: Formal models
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read Node.js version
+        id: tool-versions
+        run: echo "nodejs=$(grep nodejs .tool-versions | awk '{print $2}')" >> $GITHUB_OUTPUT
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.tool-versions.outputs.nodejs }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/cache@v4
+        with:
+          path: formal/tools/.cache
+          key: tla2tools-${{ hashFiles('formal/tools/tla2tools.version') }}
+
+      - name: Parse every model
+        run: formal/tools/parse.sh
+
+      - name: Check spec citations
+        run: node formal/tools/citations.mjs check
+
+      - name: List models that cite changed spec points
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          {
+            echo "## Formal models"
+            echo
+            node formal/tools/citations.mjs affected "origin/$BASE_REF"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Model-check only when something under formal/ or this workflow changed,
+  # or on every push to main.
+  models:
+    runs-on: ubuntu-latest
+    outputs:
+      models: ${{ steps.list.outputs.models }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: list
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          models='[]'
+          if [ "$EVENT" != pull_request ] \
+             || ! git diff --quiet "origin/$BASE_REF...HEAD" -- formal .github/workflows/formal.yaml; then
+            models="$(ls formal/models | jq -R . | jq -cs .)"
+          fi
+          echo "models=$models" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: models
+    if: needs.models.outputs.models != '[]'
+    name: check (${{ matrix.model }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(needs.models.outputs.models) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/cache@v4
+        with:
+          path: formal/tools/.cache
+          key: tla2tools-${{ hashFiles('formal/tools/tla2tools.version') }}
+
+      - name: Model-check ${{ matrix.model }}
+        env:
+          MODEL: ${{ matrix.model }}
+          TLC_OUT: ${{ runner.temp }}/tlc
+        shell: bash
+        run: formal/tools/check.sh "formal/models/$MODEL" | tee "$RUNNER_TEMP/results.txt"
+
+      - name: Summarise
+        if: always()
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          {
+            echo "## $MODEL"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/results.txt" 2>/dev/null || echo "no results"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload TLC output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tlc-${{ matrix.model }}
+          path: ${{ runner.temp }}/tlc
+
+  # One stable check to require in branch protection, whatever models exist
+  # and whether or not they ran.
+  formal:
+    needs: [lint, models, check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          LINT: ${{ needs.lint.result }}
+          MODELS: ${{ needs.models.result }}
+          CHECK: ${{ needs.check.result }}
+        run: |
+          echo "lint: $LINT, models: $MODELS, check: $CHECK"
+          [ "$LINT" = success ] && [ "$MODELS" = success ] \
+            && { [ "$CHECK" = success ] || [ "$CHECK" = skipped ]; }
