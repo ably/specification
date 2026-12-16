@@ -428,7 +428,7 @@ Writes are sent as soon as you make them, and the methods that write return with
 
 An error the stream cannot repair stops it. The next write fails with that error, and `flush()` and `close()` fail with it. A failed ephemeral write is logged, and the stream does not report it.
 
-The stream assumes it is the only writer to its message. A repair replaces the message's content, so it overwrites changes made by anyone else. Message streams do not support encrypted channels.
+The stream assumes it is the only writer to its message. A repair replaces the message's content, so it overwrites changes made by anyone else. Message streams do not support encrypted channels. If [`RealtimeChannel#setOptions()`]{@link RealtimeChannel#setOptions} adds a `cipher`, later writes fail with code 40000, and the stream stops with code 40000 rather than send, encrypted, a write or repair it has yet to send.
 
 | Method / Property | Parameter | Returns | Spec | Description |
 |---|---|---|---|---|

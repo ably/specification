@@ -1060,6 +1060,110 @@ CLOSE_CLIENT(client)
 
 ---
 
+## RTMS11e — a write held during a repair is not sent once setOptions adds a cipher, and the stream stops
+
+**Test ID**: `realtime/unit/RTMS11e/cipher-added-held-write-stops-0`
+
+| Spec | Requirement |
+|------|-------------|
+| RTMS11e | A write that the SDK is to send once the channel has a `cipher` is not sent, and the stream stops with `code` 40000 and `statusCode` 400 |
+| RTMS13d | The held write is sent, so checked, once the repair succeeds |
+| RTMS14 | A pending `flush` fails with the error, and so does a later write (RTMS6b1) |
+
+### Test Steps and Assertions
+```pseudo
+{ client, channel, writes, ack, nack, await_writes } = AWAIT setup_stream_channel()
+stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The"))
+
+stream.append(Message(data: " cat"))
+await_writes(1)
+nack(writes()[0], RATE_LIMITED)
+await_writes(2)
+
+# Made while the repair is in flight, so held; the cipher is added after it was made
+stream.append(Message(data: " sat"))
+flushing = stream.flush()
+AWAIT channel.setOptions(RealtimeChannelOptions(cipher: CIPHER))
+
+ack(writes()[1])
+AWAIT flushing FAILS WITH error
+ASSERT error.code == 40000
+ASSERT error.statusCode == 400
+ASSERT writes().length == 2
+
+stream.append(Message(data: " down")) FAILS WITH write_error
+ASSERT write_error.code == 40000
+ASSERT write_error.statusCode == 400
+CLOSE_CLIENT(client)
+```
+
+---
+
+## RTMS13h — a repair is not sent once setOptions adds a cipher, and the stream stops
+
+**Test ID**: `realtime/unit/RTMS13h/cipher-added-repair-stops-0`
+
+| Spec | Requirement |
+|------|-------------|
+| RTMS13h | A repair attempt that the SDK is to send once the channel has a `cipher` is not sent, and the stream stops with `code` 40000 and `statusCode` 400 |
+| RTMS14 | A pending `flush` fails with the error |
+
+### Test Steps and Assertions
+```pseudo
+{ client, channel, writes, ack, nack, await_writes } = AWAIT setup_stream_channel()
+stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The"))
+
+stream.append(Message(data: " cat"))
+stream.append(Message(data: " sat"))
+await_writes(2)
+flushing = stream.flush()
+
+# The repair waits for the outcome of the second append, and the cipher is added before it
+nack(writes()[0], RATE_LIMITED)
+process_pending_events()
+AWAIT channel.setOptions(RealtimeChannelOptions(cipher: CIPHER))
+
+ack(writes()[1])
+AWAIT flushing FAILS WITH error
+ASSERT error.code == 40000
+ASSERT error.statusCode == 400
+ASSERT writes().length == 2
+CLOSE_CLIENT(client)
+```
+
+---
+
+## RTMS18d — abort does not send its message once setOptions adds a cipher
+
+**Test ID**: `realtime/unit/RTMS18d/abort-message-cipher-not-sent-0`
+
+| Spec | Requirement |
+|------|-------------|
+| RTMS18d | If the channel has a `cipher`, the `Message` passed to `abort` is not sent |
+| RTMS18e | A pending `flush` still fails with `code` 40000 |
+
+### Test Steps and Assertions
+```pseudo
+{ client, channel, writes, await_writes } = AWAIT setup_stream_channel()
+stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The"))
+
+stream.append(Message(data: " cat"))
+await_writes(1)
+flushing = stream.flush()
+AWAIT channel.setOptions(RealtimeChannelOptions(cipher: CIPHER))
+
+stream.abort(Message(extras: { "headers": { "status": "abort" } }))
+AWAIT flushing FAILS WITH error
+ASSERT error.code == 40000
+ASSERT error.statusCode == 400
+
+process_pending_events()
+ASSERT writes().length == 1
+CLOSE_CLIENT(client)
+```
+
+---
+
 ## RTMS6b2 — every write is refused once the stream has closed, aborted or deleted its message
 
 **Test ID**: `realtime/unit/RTMS6b2/refused-after-end-0`
