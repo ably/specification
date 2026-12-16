@@ -391,10 +391,10 @@ CLOSE_CLIENT(client)
 | RTMS12g | The repair starts once no write is pending |
 | RTMS13b2 | The attempt carries the held writes, which are not sent |
 | RTMS13b3 | The attempt is numbered one more than _storedSequence_ |
-| RTMS13b4 | The attempt is a `MESSAGE_UPDATE` with the `name`, `data` and `extras` of the _content_ |
+| RTMS13b4 | The attempt is a `MESSAGE_UPDATE` with the `name`, `data` and `extras` of the _content_, and the operation of the latest write in its `version` |
 | RTMS13d | After the attempt succeeds, later writes are numbered on from it |
 
-Tests the repair after the second of three appends fails: the third is refused with a 40901 reporting stored sequence 1, an append made while the third is in flight is held, and the repair carries every write.
+Tests the repair after the second of three appends fails: the third is refused with a 40901 reporting stored sequence 1, an append made while the third is in flight is held, and the repair carries every write. The held append has an operation, which the repair sends as _lastOperation_ (RTMS4k), rather than the operation of the write that failed.
 
 ### Test Steps and Assertions
 ```pseudo
@@ -403,7 +403,7 @@ stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The"))
 
 stream.append(Message(data: " cat", extras: { "headers": { "step": "1" } }))
 stream.append(Message(data: " sat"))
-stream.append(Message(data: " down"))
+stream.append(Message(data: " down"), MessageOperation(description: "down"))
 await_writes(3)
 
 ack(writes()[0])
@@ -411,7 +411,7 @@ nack(writes()[1], RATE_LIMITED)
 process_pending_events()
 
 # The third append is still in flight, so the repair waits for it, and this append is held
-stream.append(Message(data: " quietly"))
+stream.append(Message(data: " quietly"), MessageOperation(description: "quietly", metadata: { "step": "4" }))
 process_pending_events()
 ASSERT writes().length == 3
 
@@ -424,6 +424,7 @@ ASSERT sequence_of(3) == 2
 ASSERT wire(3)["name"] == "ai"
 ASSERT wire(3)["data"] == "The cat sat down quietly"
 ASSERT wire(3)["extras"] == { "headers": { "step": "1" } }
+ASSERT wire(3)["version"] == { "description": "quietly", "metadata": { "step": "4" }, "sequence": 2 }
 
 ack(writes()[3])
 process_pending_events()
@@ -819,6 +820,7 @@ client.close()
 AWAIT closing FAILS WITH error
 stream.append(Message(data: " sat")) FAILS WITH write_error
 ASSERT write_error.code == error.code
+ASSERT write_error.statusCode == error.statusCode
 ```
 
 ---
