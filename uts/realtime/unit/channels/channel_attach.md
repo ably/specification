@@ -134,6 +134,18 @@ CLOSE_CLIENT(client)
 
 Tests that calling attach while detaching waits for detach to complete, then attaches.
 
+> **Implementation note:** When attach is called while the channel is DETACHING,
+> the detach future/promise may be settled as superseded in some implementations
+> (since the intent has changed to attach). Other implementations resolve it when
+> DETACHED arrives, before proceeding to attach. Both behaviors are acceptable;
+> use `SETTLE(detach_future)` in place of `AWAIT detach_future`. The channel must
+> still end ATTACHED.
+
+> **Rationale for the no-ATTACH-while-detaching assertion:** If the ATTACH were
+> sent while the DETACH is still pending, the server's DETACHED reply to the
+> detach would arrive while the channel is ATTACHING and be mistaken for a
+> server-initiated detach (RTL13b), moving the channel to SUSPENDED.
+
 ### Setup
 ```pseudo
 channel_name = "test-RTL4h-detaching-${random_id()}"
@@ -156,6 +168,9 @@ install_mock(mock_ws)
 
 client = Realtime(options: ClientOptions(key: "appId.keyId:keySecret", autoConnect: false))
 channel = client.channels.get(channel_name)
+
+state_changes = []
+channel.on().listen((change) => state_changes.append(change))
 ```
 
 ### Test Steps
@@ -173,6 +188,14 @@ AWAIT_STATE channel.state == ChannelState.detaching
 
 # Start attach while detaching
 attach_future = channel.attach()
+# Let the client process pending events: any (incorrect) ATTACH would be sent by now
+process_pending_events()
+
+# No ATTACH is sent while the detach is pending: the only ATTACH so far
+# is the initial one, and the channel is still detaching
+attach_messages = filter(messages_from_client, (m) => m.action == ATTACH)
+ASSERT length(attach_messages) == 1
+ASSERT channel.state == ChannelState.detaching
 
 # Send DETACHED response
 mock_ws.send_to_client(ProtocolMessage(
@@ -180,8 +203,9 @@ mock_ws.send_to_client(ProtocolMessage(
   channel: channel_name
 ))
 
-# Wait for detach to complete
-AWAIT detach_future
+# Wait for detach to complete (it may be settled as superseded, see the
+# implementation note above)
+detach_error = SETTLE(detach_future)
 
 # Now ATTACH should be sent and we wait for it
 AWAIT attach_future
@@ -193,6 +217,12 @@ ASSERT channel.state == ChannelState.attached
 # Should have: ATTACH, DETACH, ATTACH
 attach_messages = filter(messages_from_client, (m) => m.action == ATTACH)
 ASSERT length(attach_messages) == 2
+ASSERT map(state_changes, (c) => c.current) == [
+  ChannelState.attaching, ChannelState.attached,
+  ChannelState.detaching, ChannelState.detached,
+  ChannelState.attaching, ChannelState.attached
+]
+ASSERT ChannelState.suspended NOT IN map(state_changes, (c) => c.current)
 CLOSE_CLIENT(client)
 ```
 

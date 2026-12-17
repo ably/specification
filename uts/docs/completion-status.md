@@ -210,8 +210,8 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | RTL1 | Message and presence processing | Information only |
 | RTL2 | Channel event emission (RTL2a–RTL2i) | Yes — `realtime/unit/channels/channel_state_events.md` |
 | RTL3 | Connection state side effects (RTL3a–RTL3e) | Yes — `realtime/unit/channels/channel_connection_state.md`; `realtime/integration/proxy/channel_faults.md` covers RTL3d |
-| RTL4 | Attach function (RTL4a–RTL4m) | Yes — `realtime/unit/channels/channel_attach.md`; `realtime/integration/channels/channel_attach_test.md` covers RTL4, RTL4c; `realtime/integration/proxy/channel_faults.md` covers RTL4f |
-| RTL5 | Detach function (RTL5a–RTL5l) | Yes — `realtime/unit/channels/channel_detach.md`; `realtime/integration/channels/channel_attach_test.md` covers RTL5, RTL5d; `realtime/integration/proxy/channel_faults.md` covers RTL5f |
+| RTL4 | Attach function (RTL4a–RTL4m) | Yes — `realtime/unit/channels/channel_attach.md`; `realtime/integration/channels/channel_attach_test.md` covers RTL4, RTL4c, RTL4h; `realtime/integration/proxy/channel_faults.md` covers RTL4f |
+| RTL5 | Detach function (RTL5a–RTL5l) | Yes — `realtime/unit/channels/channel_detach.md`; `realtime/integration/channels/channel_detach_test.md` covers RTL5, RTL5d, RTL5i; `realtime/integration/proxy/channel_faults.md` covers RTL5f |
 | RTL6 | Publish function (RTL6a–RTL6k) | Yes — `realtime/unit/channels/channel_publish.md`; `realtime/integration/channels/channel_publish_test.md` covers RTL6, RTL6f |
 | RTL7 | Subscribe function (RTL7a–RTL7h) | Yes — `realtime/unit/channels/channel_subscribe.md`; `realtime/integration/channels/channel_subscribe_test.md` covers RTL7, RTL7a, RTL7b, RTL7d |
 | RTL8 | Unsubscribe function (RTL8a–RTL8c) | Yes — `realtime/unit/channels/channel_subscribe.md` |

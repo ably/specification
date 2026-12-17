@@ -46,10 +46,10 @@ uts/
 | REST unit | 40 | Mocked HTTP client tests |
 | REST integration | 11 | Ably sandbox tests |
 | Realtime unit | 54 | Mocked WebSocket tests |
-| Realtime integration (direct) | 13 | Direct sandbox tests |
+| Realtime integration (direct) | 14 | Direct sandbox tests |
 | Realtime integration (proxy) | 8 | Fault injection via Go proxy |
 | Helper specs | 4 | Mock infrastructure definitions |
-| **Total** | **130** | |
+| **Total** | **131** | |
 
 ## Three Test Tiers
 
