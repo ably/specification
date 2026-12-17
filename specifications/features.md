@@ -365,7 +365,7 @@ Support for the deprecated client options `environment`, `restHost`, `realtimeHo
   - `(RSL15a)` Take a first argument of a `Message` object (which must contain a populated `serial` field), an optional second argument of a `MessageOperation` object, and an optional third argument of `Dict<string, stringifiable>` publish params
   - `(RSL15b)` The SDK must send a PATCH to `/channels/{channelName}/messages/{serial}`. The request body is a `Message` object (encoded per [RSL4](#RSL4)) with whatever fields were in the user-supplied `Message`, in addition to:
     - `(RSL15b1)` `action` - set to `MESSAGE_UPDATE` for `updateMessage()`, `MESSAGE_DELETE` for `deleteMessage()`, `MESSAGE_APPEND` for `appendMessage()`, and `MESSAGE_PATCH` for `patchMessage()`.
-    - `(RSL15b7)` `version` - set to the `MessageOperation` object if provided.
+    - `(RSL15b7)` `version` - set to the `MessageOperation` object if provided, and otherwise absent, even if the user-supplied `Message` has a `version`.
   - `(RSL15f)` Any params provided in the third argument must be sent in the querystring, with values stringified
   - `(RSL15c)` The SDK must not mutate the user-supplied `Message` object.
   - `(RSL15d)` The request body must be encoded to the appropriate format per `RSC8`.
@@ -847,7 +847,7 @@ The threading and/or asynchronous model for each realtime library will vary by l
   - `(RTL32a)` Take a first argument of a `Message` object (which must contain a populated `serial` field), an optional second argument of a `MessageOperation` object, and an optional third argument of `Dict<string, stringifiable>` publish params
   - `(RTL32b)` The SDK must send a `MESSAGE` `ProtocolMessage` to Ably, containing a single `Message` populated with whatever fields were in the user-supplied `Message`, in addition to:
     - `(RTL32b1)` `action` - set to `MESSAGE_UPDATE` for `updateMessage()`, `MESSAGE_DELETE` for `deleteMessage()`, `MESSAGE_APPEND` for `appendMessage()`, and `MESSAGE_PATCH` for `patchMessage()`
-    - `(RTL32b2)` `version` - set to the `MessageOperation` object if provided.
+    - `(RTL32b2)` `version` - set to the `MessageOperation` object if provided, and otherwise absent, even if the user-supplied `Message` has a `version`.
   - `(RTL32e)` Any params provided in the third argument must be sent in the `TR4q` `ProtocolMessage.params` field, as a `Dict<String, String>` (that is, with the values of the provided dict stringified per `RTC1f`)
   - `(RTL32c)` The SDK must not mutate the user-supplied `Message` object.
   - `(RTL32d)` On success, returns an `UpdateDeleteResult` object containing the version serial of the published update, obtained from the first element of the `serials` array of the [TR4s](#TR4s) `res` field of the `ACK`. Indicates an error if the operation was not successful.

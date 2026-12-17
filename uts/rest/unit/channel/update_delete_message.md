@@ -225,9 +225,9 @@ ASSERT body["version"]["metadata"]["reason"] == "typo"
 
 **Test ID**: `rest/unit/RSL15b7/version-absent-no-operation-1`
 
-**Spec requirement:** RSL15b7 — `version` is only set when a `MessageOperation` is provided.
+**Spec requirement:** RSL15b7 — `version` is set to the `MessageOperation` object if provided, and otherwise absent, even if the user-supplied `Message` has a `version`.
 
-Tests that `version` is omitted from the request body when no operation is given.
+Tests that `version` is omitted from the request body when no operation is given, even though the message passed has a `version`, such as one read from Ably.
 
 ### Setup
 ```pseudo
@@ -253,7 +253,11 @@ channel = client.channels.get(channel_name)
 ### Test Steps
 ```pseudo
 AWAIT channel.updateMessage(
-  Message(serial: "s1", data: "updated")
+  Message(
+    serial: "s1",
+    data: "updated",
+    version: MessageVersion(serial: "old-version", description: "old", sequence: 4)
+  )
 )
 ```
 
