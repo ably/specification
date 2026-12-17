@@ -1363,8 +1363,13 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
   - `(MPD3a)` A string is sent unchanged, as a string, and the `encoding` is unchanged.
   - `(MPD3b)` The `encoding` of each operation supplied by the user is either absent or `json`. If it is neither, or the `data` of the operation is binary and the operation has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400.
   - `(MPD3c)` Any other value that is not binary, including a number, boolean or `null`, is stringified as JSON, sent as a string (a MessagePack string when using MessagePack), and the `encoding` is set to `json`. Unlike [RSL4c3](#RSL4c3) and [RSL4d3](#RSL4d3), this applies to every JSON value, not only objects and arrays.
-  - `(MPD3d)` An operation without `data`, such as a `remove`, is sent without `data` or `encoding`.
+  - `(MPD3d)` A `remove` is sent without `data` or `encoding`.
   - `(MPD3e)` Binary `data` is encoded as a binary message payload is ([RSL4c1](#RSL4c1), [RSL4d1](#RSL4d1)): as MessagePack binary when using MessagePack, and when using JSON as a Base64 string with the `encoding` set to `base64`.
+  - `(MPD3f)` If an operation supplied by the user is one of the following, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400:
+    - `(MPD3f1)` a `set` whose `data` is absent. A `set` whose `data` is `null` sets the value to JSON `null` ([MPD3c](#MPD3c)), except in an SDK that does not distinguish null `data` from absent `data`, which must treat it as absent.
+    - `(MPD3f2)` an `append` whose `data` is neither a string nor binary, or that has an `encoding`.
+    - `(MPD3f3)` a `remove` that has an `encoding`, or whose `data` is present and not `null`.
+    - `(MPD3f4)` an operation whose `op` is not `set`, `append` or `remove`.
 - `(MPD4)` When decoding a received `Message` ([RSL6](#RSL6), [TM3](#TM3)), the SDK must leave the `data` and `encoding` of each `MessagePatchDataOperation` of its `patches` as they were received, other than decoding binary `data` per [MPD4d](#MPD4d): Ably sends `data` as a string, with an `encoding` that is either absent or `json` ([MPD2d](#MPD2d)), or as binary. In particular:
   - `(MPD4a)` If the `encoding` is `json`, the SDK must not decode the JSON text: the `data` must be left as a string holding the JSON text, and the `encoding` must be `json`.
   - `(MPD4b)` A JSON value is left as text so that `Message.applyPatch` may insert it into JSON text without re-serialising it ([TM9f5](#TM9f5)), and so that the user can parse it into the type of the value that it changes.
