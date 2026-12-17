@@ -264,7 +264,9 @@ ASSERT new_callback_called == true
 
 **Spec requirement:** Per `RSA8e`/`RSA10j`, an `AuthOptions` argument passed to `authorize()` supersedes the stored `AuthOptions` in their entirety rather than being merged with them. `AuthOptions#key` is one such attribute, so a `key` configured on the constructor is discarded when the `AuthOptions` argument omits one, leaving the client with no key.
 
-Tests that an `AuthOptions` argument to `authorize()` replaces the stored auth options wholesale, so the constructor key does not survive, and a subsequent operation that has no other means of authenticating fails with `40101`.
+Tests that an `AuthOptions` argument to `authorize()` replaces the stored auth options wholesale, so the constructor key does not survive, and a subsequent `authorize()` that has no other means of authenticating fails.
+
+Note: `features.md` names no error code for an `authorize()` whose `AuthOptions` leave no means of obtaining a token, and implementations differ. One that validates the auth options before requesting a token fails with `40106` / `401`, the code `RSC1b` gives for "no API key, no token and no means to create a token". One that goes on to request a token and finds no way to do so fails with `40171` / `403`, the code `RSA4a` uses for a client with no means to renew its token. Both are correct readings of the spec, so the assertions accept either pair.
 
 ### Setup
 ```pseudo
@@ -274,7 +276,13 @@ mock_http = MockHttpClient(
   onConnectionAttempt: (conn) => conn.respond_with_success(),
   onRequest: (req) => {
     captured_requests.append(req)
-    IF req.path matches "/keys/.*/requestToken":
+    IF req.url.host == "new-auth.example.com":
+      # The authUrl passed to the first authorize() returns TokenDetails
+      req.respond_with(200, {
+        "token": "token-via-authurl",
+        "expires": now() + 3600000
+      })
+    ELSE IF req.path matches "/keys/.*/requestToken":
       req.respond_with(200, {
         "token": "token-via-key",
         "expires": now() + 3600000,
@@ -294,11 +302,12 @@ client = Rest(options: ClientOptions(key: "appId.keyId:keySecret"))
 # Supersede the stored AuthOptions with an argument that carries an authUrl but no key.
 # Per RSA8e/RSA10j the stored AuthOptions (including the constructor key) are replaced
 # wholesale, so the client no longer holds a key.
-AWAIT client.auth.authorize(
+token_details = AWAIT client.auth.authorize(
   authOptions: AuthOptions(
     authUrl: "https://new-auth.example.com/token"
   )
 )
+ASSERT token_details.token == "token-via-authurl"
 
 # A further authorize() with an empty AuthOptions argument again supersedes the stored
 # options, leaving no key, no authUrl and no authCallback: no means of authenticating remains.
@@ -310,9 +319,12 @@ AWAIT client.auth.authorize(
 ### Assertions
 ```pseudo
 # The constructor key was superseded, so the final authorize() has no key to sign a
-# token request with and no other credentials: it fails with 40101 ("No key specified").
-ASSERT error.code == 40101
-ASSERT error.statusCode == 401
+# token request with and no other credentials. See the note above for the two codes.
+ASSERT (error.code == 40106 AND error.statusCode == 401)
+    OR (error.code == 40171 AND error.statusCode == 403)
+
+# The key was never used to request a token
+ASSERT captured_requests.filter(r => r.path matches "/keys/.*/requestToken").length == 0
 ```
 
 ---
