@@ -233,9 +233,9 @@ CLOSE_CLIENT(client)
 
 **Test ID**: `realtime/unit/RTL32b2/version-from-operation-0`
 
-**Spec requirement:** RTL32b2 — `version` set to the `MessageOperation` object if provided.
+**Spec requirement:** RTL32b2 — `version` set to the `MessageOperation` object if provided, and otherwise absent, even if the user-supplied `Message` has a `version`.
 
-Tests that the `version` field on the wire message is set to the MessageOperation when provided, and absent when not provided.
+Tests that the `version` field on the wire message is set to the MessageOperation when provided, and absent when not provided. The message sent without an operation has a `version`, such as one read from Ably, which the SDK must not send.
 
 ### Setup
 ```pseudo
@@ -284,9 +284,13 @@ AWAIT channel.updateMessage(
   )
 )
 
-# Without operation
+# Without operation, from a message that has a version
 AWAIT channel.updateMessage(
-  Message(serial: "msg-serial-2", data: "v2")
+  Message(
+    serial: "msg-serial-2",
+    data: "v2",
+    version: MessageVersion(serial: "old-version", description: "old", sequence: 4)
+  )
 )
 ```
 
