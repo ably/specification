@@ -228,20 +228,15 @@ client = Realtime(options: ClientOptions(
 ### Test Steps
 
 ```pseudo
-# Record state changes for sequence verification
-state_changes = []
-client.connection.on((change) => {
-  state_changes.append(change.current)
-})
-
 # Connect through proxy
 client.connect()
 AWAIT_STATE client.connection.state == ConnectionState.connected
   WITH timeout: 15s
 
-# The client is CONNECTED now, so the next `connected` event can only come from the
-# reconnection. Register for it straight away: the proxy closes the connection 1s after
-# the WebSocket opened.
+# The client is CONNECTED now, so the next `disconnected` event is the drop and the next
+# `connected` event is the reconnection. Register for both now, before the drop: DISCONNECTED
+# is transient (RTN15a reconnects at once), so an AWAIT_STATE on it could start too late.
+disconnected = client.connection.once(ConnectionEvent.disconnected)
 reconnected = client.connection.once(ConnectionEvent.connected)
 
 # Record connection identity before disconnect
@@ -250,24 +245,18 @@ original_connection_key = client.connection.key
 ASSERT original_connection_id IS NOT null
 ASSERT original_connection_key IS NOT null
 
-# The proxy closes the connection and the SDK resumes it at once (RTN15a). DISCONNECTED
-# is transient, so don't AWAIT_STATE it: wait for the reconnection, and check the
-# recorded sequence afterwards.
+# Proxy closes connection after 1s; wait for disconnected then reconnected
+AWAIT disconnected
+  WITH timeout: 10s
+
+# Wait for SDK to resume
 AWAIT reconnected
-  WITH timeout: 25s
+  WITH timeout: 15s
 ```
 
 ### Assertions
 
 ```pseudo
-# The SDK dropped and resumed the connection
-ASSERT state_changes CONTAINS_IN_ORDER [
-  ConnectionState.connected,
-  ConnectionState.disconnected,
-  ConnectionState.connecting,
-  ConnectionState.connected
-]
-
 # RTN15c6: Connection ID is preserved (successful resume)
 ASSERT client.connection.id == original_connection_id
 
@@ -371,20 +360,15 @@ client = Realtime(options: ClientOptions(
 ### Test Steps
 
 ```pseudo
-# Record state changes for sequence verification
-state_changes = []
-client.connection.on((change) => {
-  state_changes.append(change.current)
-})
-
 # Connect through proxy — first CONNECTED passes through normally
 client.connect()
 AWAIT_STATE client.connection.state == ConnectionState.connected
   WITH timeout: 15s
 
-# The client is CONNECTED now, so the next `connected` event can only come from the
-# reconnection. Register for it straight away: the proxy closes the connection 1s after
-# the WebSocket opened.
+# The client is CONNECTED now, so the next `disconnected` event is the drop and the next
+# `connected` event is the reconnection. Register for both now, before the drop: DISCONNECTED
+# is transient (RTN15a reconnects at once), so an AWAIT_STATE on it could start too late.
+disconnected = client.connection.once(ConnectionEvent.disconnected)
 reconnected = client.connection.once(ConnectionEvent.connected)
 
 # Record original identity
@@ -392,25 +376,19 @@ original_connection_id = client.connection.id
 ASSERT original_connection_id IS NOT null
 ASSERT original_connection_id != "proxy-injected-new-id"
 
-# The proxy closes the connection and the SDK reconnects at once (RTN15a), but the proxy
-# replaces the CONNECTED response with a new connectionId. The SDK should still reach
-# CONNECTED, with the new identity. DISCONNECTED is transient, so don't AWAIT_STATE it:
-# wait for the reconnection, and check the recorded sequence afterwards.
+# Proxy closes connection after 1s; wait for disconnected then reconnected
+# SDK reconnects, but proxy replaces the CONNECTED response with a new connectionId
+# SDK should still reach CONNECTED, but with the new identity
+AWAIT disconnected
+  WITH timeout: 10s
+
 AWAIT reconnected
-  WITH timeout: 25s
+  WITH timeout: 15s
 ```
 
 ### Assertions
 
 ```pseudo
-# The SDK dropped the connection and reconnected
-ASSERT state_changes CONTAINS_IN_ORDER [
-  ConnectionState.connected,
-  ConnectionState.disconnected,
-  ConnectionState.connecting,
-  ConnectionState.connected
-]
-
 # RTN15c7: Connection ID changed (resume failed, got new connection)
 ASSERT client.connection.id == "proxy-injected-new-id"
 ASSERT client.connection.id != original_connection_id
@@ -623,17 +601,22 @@ client.connection.on((change) => {
   state_changes.append(change.current)
 })
 
-# The client is CONNECTED now, so the next `connected` event can only come from the
-# reconnection
+# The client is CONNECTED now, so the next `disconnected` event is the drop and the next
+# `connected` event is the reconnection. Register for both now, before the drop: DISCONNECTED
+# is transient (RTN15a reconnects at once), so an AWAIT_STATE on it could start too late.
+disconnected = client.connection.once(ConnectionEvent.disconnected)
 reconnected = client.connection.once(ConnectionEvent.connected)
 
 # After 1s the proxy injects DISCONNECTED with non-token error and closes.
 # The rule fires once, so the reconnection attempt passes through to the real server.
 
-# The SDK should reconnect automatically. DISCONNECTED is transient, so don't
-# AWAIT_STATE it: wait for the reconnection, and check the recorded sequence afterwards.
+# Wait for DISCONNECTED (from the injected message)
+AWAIT disconnected
+  WITH timeout: 10s
+
+# SDK should automatically reconnect
 AWAIT reconnected
-  WITH timeout: 25s
+  WITH timeout: 15s
 ```
 
 ### Assertions
