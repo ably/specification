@@ -708,18 +708,19 @@ channel_b.on((change) => {
   channel_b_state_changes.append(change.current)
 })
 
+# The client is CONNECTED now, so the next `connected` event can only come from the
+# reconnection. Register for it before triggering the disconnect.
+reconnected = client.connection.once(ConnectionEvent.connected)
+
 # Trigger disconnect via imperative action (close the WebSocket)
 session.trigger_action({
   type: "close"
 })
 
-# Wait for connection to reach DISCONNECTED
-AWAIT_STATE client.connection.state == ConnectionState.disconnected
-  WITH timeout: 10 seconds
-
-# Wait for connection to recover to CONNECTED
-AWAIT_STATE client.connection.state == ConnectionState.connected
-  WITH timeout: 30 seconds
+# The SDK reconnects at once (RTN15a). DISCONNECTED is transient, so don't AWAIT_STATE
+# it: wait for the reconnection.
+AWAIT reconnected
+  WITH timeout: 40 seconds
 
 # Wait for both channels to re-attach
 AWAIT_STATE channel_a.state == ChannelState.attached

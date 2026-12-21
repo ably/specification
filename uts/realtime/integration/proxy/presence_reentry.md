@@ -239,16 +239,20 @@ client_a.connect()
 AWAIT_STATE client_a.connection.state == ConnectionState.connected
   WITH timeout: 15 seconds
 
+# The client is CONNECTED now, so the next `connected` event can only come from the
+# reconnection. Register for it straight away: the proxy closes the connection at T+3s.
+reconnected = client_a.connection.once(ConnectionEvent.connected)
+
 AWAIT channel_a.attach()
 AWAIT channel_a.presence.enter(data: "hello")
 
 # Phase 2 — Wait for the temporal trigger to fire (at T+3s) and for reconnect
 
-# The proxy's delay_after_ws_connect rule closes the WebSocket at T+3s
-AWAIT_STATE client_a.connection.state == ConnectionState.disconnected
-  WITH timeout: 10 seconds
-AWAIT_STATE client_a.connection.state == ConnectionState.connected
-  WITH timeout: 15 seconds
+# The proxy's delay_after_ws_connect rule closes the WebSocket at T+3s, and the SDK
+# reconnects at once (RTN15a). DISCONNECTED is transient, so don't AWAIT_STATE it: wait
+# for the reconnection.
+AWAIT reconnected
+  WITH timeout: 25 seconds
 
 # Wait for the channel to reattach (the 2nd ATTACHED will be replaced with non-resumed)
 AWAIT_STATE channel_a.state == ChannelState.attached
