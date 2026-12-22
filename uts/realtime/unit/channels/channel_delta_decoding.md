@@ -1383,6 +1383,126 @@ CLOSE_CLIENT(client)
 
 ---
 
+## RTL18c - Recovery resumes from the last channelSerial before the failed message
+
+**Test ID**: `realtime/unit/RTL18c/resumes-from-last-serial-1`
+
+**Spec requirement:** The `ATTACH` must have its `channelSerial` set to the most recent `channelSerial` received on the channel (considering only those which would be stored per RTL15b) before the `ProtocolMessage` containing the message for which decoding failed.
+
+Tests that recovery attaches with the last `channelSerial` received before the failed
+message, even if that was not on a `MESSAGE`, and even if a `ProtocolMessage` without a
+`channelSerial` was received since.
+
+### Setup
+```pseudo
+channel_name = "test-RTL18c-serial-${random_id()}"
+
+attach_messages = []
+received_messages = []
+
+mock_ws = MockWebSocket(
+  onConnectionAttempt: (conn) => conn.respond_with_success(CONNECTED_MESSAGE),
+  onMessageFromClient: (msg) => {
+    IF msg.action == ATTACH:
+      attach_messages.append(msg)
+      mock_ws.send_to_client(ProtocolMessage(
+        action: ATTACHED,
+        channel: channel_name
+      ))
+  }
+)
+install_mock(mock_ws)
+
+# Use a decoder that always fails
+failing_decoder = FailingMockVCDiffDecoder()
+
+client = Realtime(options: ClientOptions(
+  key: "appId.keyId:keySecret",
+  autoConnect: false,
+  plugins: { vcdiff: failing_decoder }
+))
+channel = client.channels.get(channel_name)
+channel.subscribe((msg) => received_messages.append(msg))
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.connected
+AWAIT channel.attach()
+
+# Establish base with a non-delta message first
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-1:0",
+  channelSerial: "serial-100",
+  messages: [
+    {
+      id: "msg-1:0",
+      data: "base payload",
+      encoding: null
+    }
+  ]
+))
+
+AWAIT length(received_messages) == 1
+
+# Updates the channelSerial, but not the base payload
+mock_ws.send_to_client(ProtocolMessage(
+  action: PRESENCE,
+  channel: channel_name,
+  id: "presence-1",
+  channelSerial: "serial-150",
+  presence: [
+    { action: 2, clientId: "user-1", connectionId: "conn-1", data: "presence payload" }
+  ]
+))
+
+# Inband occupancy: a META message, in a ProtocolMessage with no channelSerial
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "meta-1",
+  messages: [
+    { action: 3, name: "[meta]occupancy", data: "meta payload", encoding: null }
+  ]
+))
+
+AWAIT length(received_messages) == 2
+
+initial_attach_count = length(attach_messages)
+
+# Send a delta message — the failing decoder will throw during decode
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-2:0",
+  channelSerial: "serial-200",
+  messages: [
+    {
+      id: "msg-2:0",
+      data: "fake-delta-payload",
+      encoding: "vcdiff",
+      extras: { delta: { from: "msg-1:0", format: "vcdiff" } }
+    }
+  ]
+))
+
+# RTL18c: channel transitions to ATTACHING for recovery
+AWAIT_STATE channel.state == ChannelState.attaching
+```
+
+### Assertions
+```pseudo
+ASSERT length(attach_messages) == initial_attach_count + 1
+recovery_attach = attach_messages[length(attach_messages) - 1]
+ASSERT recovery_attach.channelSerial == "serial-150"
+CLOSE_CLIENT(client)
+```
+
+---
+
 ## RTL18 - Only one recovery in progress at a time
 
 **Test ID**: `realtime/unit/RTL18/single-recovery-at-time-1`
