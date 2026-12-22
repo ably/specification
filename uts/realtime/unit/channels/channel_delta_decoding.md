@@ -531,7 +531,7 @@ CLOSE_CLIENT(client)
 
 **Test ID**: `realtime/unit/RTL19d/non-message-not-base-0`
 
-**Spec requirement:** The stored base payload, and the `id` stored with it, must only be updated when processing a `Message` that was received in a `ProtocolMessage` with an `action` of `MESSAGE`, and whose own `action` is not `META`. Processing anything else received on the channel must leave both unchanged.
+**Spec requirement:** The stored base payload, and the `id` stored with it, must only be updated when processing a `Message` that was received in a `ProtocolMessage` with an `action` of `MESSAGE`, and whose own `action` is `MESSAGE_CREATE`. Processing anything else received on the channel must leave both unchanged.
 
 Tests that a delta still decodes against the preceding message when other
 kinds of ProtocolMessage carrying `data` (here, `PRESENCE` and `ANNOTATION`) are
@@ -640,14 +640,14 @@ CLOSE_CLIENT(client)
 
 ---
 
-## RTL19d - META message does not affect the base payload
+## RTL19d - Messages other than MESSAGE_CREATE do not affect the base payload
 
-**Test ID**: `realtime/unit/RTL19d/meta-not-base-1`
+**Test ID**: `realtime/unit/RTL19d/non-create-not-base-1`
 
-**Spec requirement:** The stored base payload, and the `id` stored with it, must only be updated when processing a `Message` that was received in a `ProtocolMessage` with an `action` of `MESSAGE`, and whose own `action` is not `META`. Processing anything else received on the channel must leave both unchanged.
+**Spec requirement:** The stored base payload, and the `id` stored with it, must only be updated when processing a `Message` that was received in a `ProtocolMessage` with an `action` of `MESSAGE`, and whose own `action` is `MESSAGE_CREATE`. Processing anything else received on the channel must leave both unchanged.
 
-Tests that a delta still decodes against the preceding message when a `META`
-message (such as an inband occupancy event) is received in between.
+Tests that a delta still decodes against the preceding message when
+messages with other actions are received in between.
 
 ### Setup
 ```pseudo
@@ -695,14 +695,22 @@ mock_ws.send_to_client(ProtocolMessage(
   ]
 ))
 
-mock_ws.send_to_client(ProtocolMessage(
-  action: MESSAGE,
-  channel: channel_name,
-  id: "meta-1",
-  messages: [
-    { id: "meta-1:0", action: 3, name: "[meta]occupancy", data: "meta payload", encoding: null }
-  ]
-))
+# MESSAGE_UPDATE, MESSAGE_DELETE, META, MESSAGE_SUMMARY, MESSAGE_APPEND, MESSAGE_PATCH
+FOR action IN [1, 2, 3, 4, 5, 6]:
+  mock_ws.send_to_client(ProtocolMessage(
+    action: MESSAGE,
+    channel: channel_name,
+    id: "other-${action}",
+    messages: [
+      {
+        id: "other-${action}:0",
+        action: action,
+        serial: "msg-serial-0",
+        data: "other payload ${action}",
+        encoding: null
+      }
+    ]
+  ))
 
 # Delta generated from msg-1, not from anything received since
 mock_ws.send_to_client(ProtocolMessage(
