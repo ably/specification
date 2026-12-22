@@ -365,7 +365,7 @@ Support for the deprecated client options `environment`, `restHost`, `realtimeHo
   - `(RSL15a)` Take a first argument of a `Message` object (which must contain a populated `serial` field), an optional second argument of a `MessageOperation` object, and an optional third argument of `Dict<string, stringifiable>` publish params
   - `(RSL15b)` The SDK must send a PATCH to `/channels/{channelName}/messages/{serial}`. The request body is a `Message` object (encoded per [RSL4](#RSL4)) with whatever fields were in the user-supplied `Message`, in addition to:
     - `(RSL15b1)` `action` - set to `MESSAGE_UPDATE` for `updateMessage()`, `MESSAGE_DELETE` for `deleteMessage()`, `MESSAGE_APPEND` for `appendMessage()`, and `MESSAGE_PATCH` for `patchMessage()`.
-    - `(RSL15b7)` `version` - set to the `MessageOperation` object if provided.
+    - `(RSL15b7)` `version` - set to the `MessageOperation` object if provided, and otherwise absent, even if the user-supplied `Message` has a `version`.
   - `(RSL15f)` Any params provided in the third argument must be sent in the querystring, with values stringified
   - `(RSL15c)` The SDK must not mutate the user-supplied `Message` object.
   - `(RSL15d)` The request body must be encoded to the appropriate format per `RSC8`.
@@ -847,7 +847,7 @@ The threading and/or asynchronous model for each realtime library will vary by l
   - `(RTL32a)` Take a first argument of a `Message` object (which must contain a populated `serial` field), an optional second argument of a `MessageOperation` object, and an optional third argument of `Dict<string, stringifiable>` publish params
   - `(RTL32b)` The SDK must send a `MESSAGE` `ProtocolMessage` to Ably, containing a single `Message` populated with whatever fields were in the user-supplied `Message`, in addition to:
     - `(RTL32b1)` `action` - set to `MESSAGE_UPDATE` for `updateMessage()`, `MESSAGE_DELETE` for `deleteMessage()`, `MESSAGE_APPEND` for `appendMessage()`, and `MESSAGE_PATCH` for `patchMessage()`
-    - `(RTL32b2)` `version` - set to the `MessageOperation` object if provided.
+    - `(RTL32b2)` `version` - set to the `MessageOperation` object if provided, and otherwise absent, even if the user-supplied `Message` has a `version`.
   - `(RTL32e)` Any params provided in the third argument must be sent in the `TR4q` `ProtocolMessage.params` field, as a `Dict<String, String>` (that is, with the values of the provided dict stringified per `RTC1f`)
   - `(RTL32c)` The SDK must not mutate the user-supplied `Message` object.
   - `(RTL32d)` On success, returns an `UpdateDeleteResult` object containing the version serial of the published update, obtained from the first element of the `serials` array of the [TR4s](#TR4s) `res` field of the `ACK`. Indicates an error if the operation was not successful.
@@ -858,6 +858,21 @@ The threading and/or asynchronous model for each realtime library will vary by l
   - `(RTL33b)` If the channel is in the `INITIALIZED`, `DETACHED`, `DETACHING`, or `ATTACHING` state, perform an implicit attach per [RTL4](#RTL4) and wait for it to complete
     - `(RTL33b1)` If the implicit attach fails, the procedure must reject with the same `ErrorInfo` that caused the attach to fail
   - `(RTL33c)` If the channel is in the `FAILED` state, the procedure must throw an `ErrorInfo` with `statusCode` 400 and `code` 90001, indicating that the channel operation failed due to the current channel state
+- `(RTL34)` `RealtimeChannel#newMessageStream` function:
+  - `(RTL34a)` Takes a single argument, a `Message`.
+  - `(RTL34b)` If the channel has a `cipher` channel option ([TB2b](#TB2b)), the SDK must not publish the message, and must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+  - `(RTL34f)` If the `extras` of the `Message` has an `ephemeral` member whose value is `true`, the SDK must not publish the message, and must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400. Ably does not store an ephemeral message, so a stream could not write to it.
+  - `(RTL34c)` Otherwise, the SDK must publish the message as `RealtimeChannel#publish` does ([RTL6](#RTL6)). If the publish fails, `newMessageStream` must fail with the same `ErrorInfo`.
+  - `(RTL34d)` If the first element of the `serials` of the resulting `PublishResult` ([PBR2a](#PBR2a)) is null or empty, because the message was discarded by a conflation rule, `newMessageStream` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+  - `(RTL34e)` Otherwise, `newMessageStream` must return a `MessageStream` ([RTMS1](#RTMS1)) whose `serial` is that element, whose _content_ ([RTMS4a](#RTMS4a)) is the `name`, `data`, `encoding` and `extras` of the supplied `Message` as they were when `newMessageStream` was called, except that if the `data` is null, the `data` and `encoding` are absent, and whose _storedSequence_ ([RTMS4b](#RTMS4b)) is 0.
+- `(RTL35)` `RealtimeChannel#adoptMessageStream` function:
+  - `(RTL35a)` Takes a single argument, a `Message`, and returns a `MessageStream` ([RTMS1](#RTMS1)) synchronously. It must not send a `ProtocolMessage` or make a REST request.
+  - `(RTL35b)` If the channel has a `cipher` channel option ([TB2b](#TB2b)), `adoptMessageStream` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+  - `(RTL35c)` If the `serial` of the supplied `Message` is absent or empty, `adoptMessageStream` must fail with an `ErrorInfo` with `code` 40003 and `statusCode` 400.
+  - `(RTL35d)` If the `sequence` of the `version` of the supplied `Message` ([TM2s6](#TM2s6)) is present and is not a non-negative integer, `adoptMessageStream` must fail with an `ErrorInfo` with `code` 40003 and `statusCode` 400.
+  - `(RTL35e)` Otherwise, `adoptMessageStream` must return a `MessageStream` whose `serial` is the `serial` of the supplied `Message`, whose _content_ ([RTMS4a](#RTMS4a)) is its `name`, `data`, `encoding` and `extras`, with the exceptions below, and whose _storedSequence_ ([RTMS4b](#RTMS4b)) is its `version.sequence`, or 0 if that is absent.
+    - `(RTL35e1)` If the `data` is null, the `data` and `encoding` of the _content_ are absent.
+    - `(RTL35e2)` The `extras` of the _content_ must not have the `userClaim` or `privileged` members of the `extras` of the supplied `Message`. If that leaves the `extras` with no members, the `extras` of the _content_ are absent. The SDK must not change the supplied `Message`. Ably sets `userClaim` itself, from the token of the client that makes each write, and refuses a `Message` from a client that has it. It refuses `privileged` from a client that does not have the `privileged-headers` capability.
 
 ### RealtimePresence {#realtime-presence}
 
@@ -1006,6 +1021,121 @@ Reserved for `RealtimeObject` feature specification, see [objects-features](../o
     - `(RTAN4e1)` This check does not apply if `attachOnSubscribe` has been set to `false` and the channel is not attached
 - `(RTAN5)` `RealtimeAnnotations#unsubscribe` function:
   - `(RTAN5a)` Should support the same set of type signatures as `RealtimeChannel#unsubscribe` (`RTL7`), except that the `name` event-name argument is here called `type`
+
+### MessageStream {#message-stream}
+
+- `(RTMS1)` This clause is non-normative. A `MessageStream` writes a series of appends, updates and patches, and at most one delete, to a single message, identified by its `serial`. `RealtimeChannel#newMessageStream` ([RTL34](#RTL34)) and `RealtimeChannel#adoptMessageStream` ([RTL35](#RTL35)) return one. The stream sends each write as soon as it is made, without waiting for the outcomes of earlier writes, and numbers each write with a `version.sequence`, so that Ably applies the writes in order and does not apply any write twice. The stream keeps the content that the message is to hold once every write has applied. If a write fails, the stream waits for the outcomes of the writes already sent, then _repairs_ the message by publishing that content as a single update. The stream assumes that it is the only writer to its message: a repair can overwrite changes that anyone else has made.
+- `(RTMS2)` This clause is non-normative. The behaviour of `MessageStream` relies on the following handling by Ably of the `version.sequence` of a `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `MESSAGE_APPEND` or `MESSAGE_PATCH` message (a write):
+  - `(RTMS2a)` Ably stores a sequence number with each message, which is 0 when the message is created ([TM2s6](#TM2s6)).
+  - `(RTMS2b)` Ably applies a write whose `version.sequence` is one more than the stored sequence number, and sets the stored sequence number to it.
+  - `(RTMS2c)` Ably acknowledges a write whose `version.sequence` is not more than the stored sequence number, as a write that it has already applied, without applying it again.
+  - `(RTMS2d)` Ably refuses a write whose `version.sequence` is more than one more than the stored sequence number, with a `NACK` whose error has `code` 40901 and `statusCode` 409. The `detail` ([TI6](#TI6)) of the error may have a `sequence` member: the stored sequence number, written in decimal digits.
+  - `(RTMS2e)` Ably applies a write that has no `version.sequence` whatever the stored sequence number, and leaves the stored sequence number unchanged.
+  - `(RTMS2f)` Ably refuses an ephemeral write (one whose `extras.ephemeral` is `true`), whether or not it has a `version.sequence`.
+  - `(RTMS2g)` Since each write is numbered one more than the one before it, once a write fails, Ably refuses every later write that was sent before the failure was known. The outcome of a write does not always show whether it applied: for example, Ably may `NACK` a write that timed out, and then apply it. So the stream takes the stored sequence number from the latest outcome that reports it, rather than by counting the writes that succeeded.
+- `(RTMS3)` The attributes of `MessageStream` consist of:
+  - `(RTMS3a)` `serial` String - the serial of the message that the stream writes to.
+  - `(RTMS3b)` `message` `Message` - a new `Message` whose `serial` is the stream's `serial`; whose `name`, `data`, `encoding` and `extras` are those of the _content_ ([RTMS4a](#RTMS4a)); and whose `version` has a `sequence` equal to _storedSequence_ ([RTMS4b](#RTMS4b)) and no other attributes. Its other attributes are absent.
+    - `(RTMS3b1)` This clause is non-normative. Once `flush` or `close` resolves, and until the next write, `message` matches the message that Ably stores, with two exceptions. The first is that Ably may merge consecutive appends into one, which has the `name` and `extras` of the last of them only, so the stored message may lack a `name` or `extras` that an earlier append set. The second is that the `extras` of the stored message may have `userClaim` and `privileged` members that those of `message` do not ([RTL35e2](#RTL35e2)). The user may pass `message` to `RealtimeChannel#adoptMessageStream` to carry on writing to the message from another stream.
+- `(RTMS4)` The SDK must keep the following internal state for each `MessageStream`. The clauses below refer to each item by its name in italics.
+  - `(RTMS4a)` _content_ - a `name`, `data`, `encoding` and `extras`: what the message is to hold once every write made so far has applied. The `encoding` is that of the `data` as the user supplied it, or as it was left when the `Message` was decoded ([RSL6b](#RSL6b)), and is usually absent. The SDK must keep it, since the `data` of a repair would otherwise be stored without it. It is initialised per [RTL34e](#RTL34e) or [RTL35e](#RTL35e).
+  - `(RTMS4b)` _storedSequence_ - Integer - the sequence number of the stored message ([RTMS2a](#RTMS2a)), as the latest outcome reported it. It is initialised per [RTL34e](#RTL34e) or [RTL35e](#RTL35e).
+  - `(RTMS4c)` _lastSentSequence_ - Integer - the `version.sequence` of the latest write or repair attempt sent. It is initially equal to _storedSequence_.
+  - `(RTMS4d)` _storedSequenceUnknown_ - Boolean - whether a write failed without reporting the stored sequence number, so that _storedSequence_ may be out of date. Initially `false`.
+  - `(RTMS4e)` _writeCount_ - Integer - the number of writes made ([RTMS5](#RTMS5)). Initially 0.
+  - `(RTMS4f)` _confirmedCount_ - Integer - the number of writes confirmed ([RTMS15](#RTMS15)). Initially 0.
+  - `(RTMS4g)` _pendingWrites_ - the writes that have been sent and whose outcomes have not been processed, in the order in which they were sent. Initially empty.
+  - `(RTMS4h)` _heldWrites_ - the writes made while a repair is needed or in progress, which have not been sent, in the order in which they were made. Initially empty.
+  - `(RTMS4i)` _repairNeeded_ - Boolean - whether a repair is needed and has not started ([RTMS13](#RTMS13)). Initially `false`.
+  - `(RTMS4j)` _repairing_ - Boolean - whether a repair is in progress. Initially `false`.
+  - `(RTMS4k)` _lastOperation_ - `MessageOperation` (optional) - the operation of the latest write. Initially absent.
+  - `(RTMS4l)` _deleted_ - Boolean - whether a delete has been made ([RTMS10](#RTMS10)). Initially `false`.
+  - `(RTMS4m)` _closed_ - Boolean - whether `close` has been called ([RTMS17](#RTMS17)). Initially `false`.
+  - `(RTMS4n)` _aborted_ - Boolean - whether `abort` has been called ([RTMS18](#RTMS18)). Initially `false`.
+  - `(RTMS4o)` _stopError_ - `ErrorInfo` (optional) - the error that stopped the stream ([RTMS14](#RTMS14)). Initially absent.
+  - `(RTMS4p)` _extrasChanged_ - Boolean - whether a write has set or patched the `extras` of the _content_ ([RTMS7d](#RTMS7d), [RTMS8b](#RTMS8b), [RTMS9g](#RTMS9g)). Initially `false`.
+- `(RTMS5)` Each call to `append`, `update`, `patch` or `delete` that does not fail makes a _write_, which has:
+  - `(RTMS5a)` an _action_: `MESSAGE_APPEND` for `append`, `MESSAGE_UPDATE` for `update`, `MESSAGE_PATCH` for `patch`, and `MESSAGE_DELETE` for `delete`.
+  - `(RTMS5b)` a _message_ and an optional _operation_: the `Message` and `MessageOperation` supplied to the method. Since a held write ([RTMS4h](#RTMS4h)) is sent later, the SDK must send the write with the attribute values that the `Message` and `MessageOperation` had when the method was called, even if the user sets their attributes to other values afterwards. Whether a later change to a value nested within an attribute, such as a member of a JSON object in `data` or `extras`, affects the write, the _content_ or a repair is undefined.
+  - `(RTMS5c)` an _index_: the value of _writeCount_ once the SDK has incremented it for the write.
+- `(RTMS6)` `append`, `update`, `patch` and `delete` behave as follows, in addition to the behaviour specific to each method ([RTMS7](#RTMS7) to [RTMS10](#RTMS10)):
+  - `(RTMS6a)` They must return without waiting for the outcome of any write, and return no value.
+  - `(RTMS6b)` The SDK must first check each of the following, in order. On the first that applies, the method must fail with the `ErrorInfo` given:
+    - `(RTMS6b1)` If _stopError_ is present: _stopError_.
+    - `(RTMS6b2)` If _aborted_, _closed_ or _deleted_ is `true`: an `ErrorInfo` with `code` 40036 and `statusCode` 400.
+    - `(RTMS6b3)` If the channel has a `cipher` channel option ([TB2b](#TB2b)), such as one that `RealtimeChannel#setOptions` added after the stream was created: an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+    - `(RTMS6b4)` If the `extras` of the supplied `Message` has an `ephemeral` member whose value is `true`: an `ErrorInfo` with `code` 40000 and `statusCode` 400. Ably would refuse the write ([RTMS2f](#RTMS2f)).
+  - `(RTMS6c)` If the method fails, per [RTMS6b](#RTMS6b) or the behaviour specific to the method, the SDK must not change any state of the stream, and must not send anything.
+  - `(RTMS6d)` Otherwise, once it has made the changes to the _content_ that are specific to the method, the SDK must increment _writeCount_ and make the write ([RTMS5](#RTMS5)), and set _lastOperation_ to the operation of the write, or to absent if the write has no operation.
+  - `(RTMS6e)` Then, if _repairNeeded_ or _repairing_ is `true`, the SDK must add the write to the end of _heldWrites_. Otherwise, it must send the write per [RTMS11](#RTMS11).
+  - `(RTMS6f)` This clause is non-normative. [RTMS6b3](#RTMS6b3) refuses a write made once the channel has a `cipher`, but a write held during a repair, a repair attempt and the message of `abort` are sent later, and [RTL32](#RTL32) would encrypt them. [RTMS11e](#RTMS11e), [RTMS13h](#RTMS13h) and [RTMS18d](#RTMS18d) make the SDK send none of them once the channel has a `cipher`: encrypted, they would leave ciphertext in a message whose earlier writes are not encrypted, and unencrypted, they would send plaintext on a channel that the user has chosen to encrypt.
+- `(RTMS7)` `MessageStream#append` function:
+  - `(RTMS7a)` Takes a `Message` and an optional `MessageOperation`. The `serial` of the `Message` is ignored.
+  - `(RTMS7c)` The SDK must set the `data` of the _content_ as follows: if the `data` of the `Message` is absent or null, it is unchanged; otherwise, if the `data` of the _content_ is absent or null, it is set to the `data` of the `Message`; otherwise, if both are strings, or both are binary, it is set to their concatenation. In any other case, `append` must fail with an `ErrorInfo` with `code` 40003 and `statusCode` 400.
+  - `(RTMS7e)` If the `data` of the `Message` is not null, the SDK must set the `encoding` of the _content_ to the `encoding` of the `Message`, or to absent if the `Message` has none, as Ably does when it applies an append.
+  - `(RTMS7d)` The SDK must set the `name` of the _content_ to the `name` of the `Message` if that is not null, and the `extras` of the _content_ to the `extras` of the `Message` if that is not null. If it sets the `extras`, it must also set _extrasChanged_ to `true`.
+- `(RTMS8)` `MessageStream#update` function:
+  - `(RTMS8a)` Takes a `Message` and an optional `MessageOperation`. The `serial` of the `Message` is ignored.
+  - `(RTMS8b)` The SDK must set each of the `name`, `data` and `extras` of the _content_ to that of the `Message`, if that is not null. If it sets the `data`, it must also set the `encoding` of the _content_ to the `encoding` of the `Message`, or to absent if the `Message` has none. If it sets the `extras`, it must also set _extrasChanged_ to `true`.
+- `(RTMS9)` `MessageStream#patch` function:
+  - `(RTMS9a)` Takes a `Message`, whose `patches` ([TM2v](#TM2v)) hold the changes to make, and an optional `MessageOperation`. The `serial` of the `Message` is ignored.
+  - `(RTMS9b)` If `RealtimeChannel#patchMessage` would refuse to send the `patches` per [MPD3b](#MPD3b) or [MPD3f](#MPD3f), `patch` must fail with an `ErrorInfo` with the `code` and `statusCode` that the clause specifies.
+  - `(RTMS9c)` The SDK must apply the `patches` to the _content_ as `Message.applyPatch` ([TM9](#TM9)) would apply them once Ably had delivered them to a subscriber. That is, it must encode the `data` of each operation per [MPD3](#MPD3) and decode the result per [MPD4](#MPD4), so that an operation whose `data` is JSON text with an `encoding` of `json` holds the JSON value that the text represents; apply the resulting `patches` to a message whose `data`, `encoding` and `extras` are those of the _content_; and set the `data`, `encoding` and `extras` of the _content_ to those of the result. If `Message.applyPatch` would fail per [TM9e](#TM9e), `patch` must fail with an `ErrorInfo` with `code` 40038 and `statusCode` 400.
+  - `(RTMS9g)` When it applies the `patches` per [RTMS9c](#RTMS9c), the SDK must ignore any `userClaim` and `privileged` operations of `patches.extras` ([MPA2b2](#MPA2b2), [MPA2b3](#MPA2b3)), as Ably does when a client sends them. If `patches.extras.headers` has any operations, the SDK must set _extrasChanged_ to `true`.
+  - `(RTMS9d)` The SDK must send the `name`, `data` and `extras` of the `Message` with the write, but must not apply them to the _content_.
+  - `(RTMS9f)` The SDK must not fail a `Message` because its `patches` are absent or have no operations. Such a write leaves the _content_ unchanged, and Ably decides whether to accept it.
+- `(RTMS10)` `MessageStream#delete` function:
+  - `(RTMS10a)` Takes an optional `Message` and an optional `MessageOperation`. If no `Message` is supplied, the SDK must behave as if a `Message` with no attributes had been. The `serial` of the `Message` is ignored.
+  - `(RTMS10b)` The SDK must change the _content_ as `update` does ([RTMS8b](#RTMS8b)), and must set _deleted_ to `true`. A delete does not clear the _content_, since the deleted message keeps its content.
+- `(RTMS11)` To send a write, the SDK must, unless [RTMS11e](#RTMS11e) applies:
+  - `(RTMS11a)` Increment _lastSentSequence_, and give the write the result as its _sequence_.
+  - `(RTMS11b)` Send a `MESSAGE` `ProtocolMessage` as `RealtimeChannel#updateMessage`, `#deleteMessage`, `#appendMessage` and `#patchMessage` do ([RTL32](#RTL32)), with the write's message as the user-supplied `Message`, except that the `serial` of the `Message` sent must be the stream's `serial`; its `action` must be the write's action; and its `version` must hold the attributes of the write's operation, if any, and a `sequence` equal to the write's sequence.
+  - `(RTMS11c)` Add the write to the end of _pendingWrites_.
+  - `(RTMS11d)` The outcome of the write is success if Ably acknowledges the `ProtocolMessage` with an `ACK`. It is failure, with the corresponding `ErrorInfo`, if Ably responds with a `NACK`, or if sending fails for any other reason, such as a connection state in which the SDK cannot publish ([RTL6c](#RTL6c)) or `data` that the SDK cannot encode.
+  - `(RTMS11e)` If the channel has a `cipher` channel option ([TB2b](#TB2b)) when the SDK is to send the write, the SDK must not send it, and must instead stop the stream with an `ErrorInfo` with `code` 40000 and `statusCode` 400 ([RTMS14](#RTMS14)). The SDK must make this check at the point at which [RTL32](#RTL32) would otherwise encrypt the `Message`, so that it never sends a write encrypted.
+- `(RTMS12)` Processing the outcomes of writes:
+  - `(RTMS12a)` When the outcome of a write in _pendingWrites_ becomes known, the SDK must record it. Then, while the first write in _pendingWrites_ has a recorded outcome, the SDK must remove that write from _pendingWrites_ and, unless _stopError_ is present or _aborted_ is `true`, process its outcome per [RTMS12c](#RTMS12c) or [RTMS12e](#RTMS12e).
+  - `(RTMS12b)` This clause is non-normative. Ably sends the outcomes of writes in the order in which they were sent, but a write that fails before it is sent, such as one whose `data` cannot be encoded, may have an outcome before the writes sent ahead of it. [RTMS12a](#RTMS12a) makes the SDK process outcomes in the order in which the writes were sent.
+  - `(RTMS12c)` On a success, the SDK must set _storedSequence_ to the write's sequence and _storedSequenceUnknown_ to `false`. Then, if _repairNeeded_ is `false`, the SDK must confirm writes up to the index of the write ([RTMS15](#RTMS15)).
+  - `(RTMS12e)` On a failure, if the `ErrorInfo` reports a stored sequence number ([RTMS12f](#RTMS12f)), the SDK must set _storedSequence_ to it and _storedSequenceUnknown_ to `false`. Otherwise, it must set _storedSequenceUnknown_ to `true`. In both cases, it must set _repairNeeded_ to `true`.
+  - `(RTMS12f)` An `ErrorInfo` reports a stored sequence number if and only if its `code` is 40901 and its `detail` has a `sequence` member that is a non-empty string of decimal digits, which represents an integer that the SDK is able to represent exactly. That integer is the stored sequence number.
+  - `(RTMS12g)` Once it has processed the outcomes per [RTMS12a](#RTMS12a), if _stopError_ is absent, _aborted_ is `false`, _repairNeeded_ is `true`, _repairing_ is `false` and _pendingWrites_ is empty, the SDK must start a repair ([RTMS13](#RTMS13)).
+  - `(RTMS12h)` This clause is non-normative. The SDK waits until no write is in flight before it repairs, since a write in flight may still apply, or report a later stored sequence number, and Ably could apply such a write after a repair sent ahead of it.
+- `(RTMS13)` Repairing the message:
+  - `(RTMS13a)` To start a repair, the SDK must set _repairNeeded_ to `false` and _repairing_ to `true`, and then make up to 3 attempts, per [RTMS13b](#RTMS13b) to [RTMS13f](#RTMS13f).
+  - `(RTMS13b)` For each attempt, the SDK must, in order:
+    - `(RTMS13b1)` Note the value of _writeCount_. The attempt _covers_ every write whose index is not more than it.
+    - `(RTMS13b2)` Remove every write from _heldWrites_, without sending it. The attempt carries every change those writes made to the _content_.
+    - `(RTMS13b3)` Set _lastSentSequence_ to one more than _lastSentSequence_ if _storedSequenceUnknown_ is `true`, and otherwise to one more than _storedSequence_, and give the attempt the result as its _sequence_.
+    - `(RTMS13b4)` Unless [RTMS13h](#RTMS13h) applies, send a `MESSAGE` `ProtocolMessage` as [RTL32](#RTL32) specifies, containing a `Message` whose `serial` is the stream's `serial`; whose `action` is `MESSAGE_DELETE` if _deleted_ is `true`, and `MESSAGE_UPDATE` otherwise; whose `name` is that of the _content_; whose `extras` are those of the _content_ if _extrasChanged_ is `true`, and absent otherwise; whose `data` and `encoding` are given by [RTMS13c](#RTMS13c); and whose `version` holds the attributes of _lastOperation_, if present, and a `sequence` equal to the attempt's sequence. The _content_ used is the _content_ when the attempt starts. The SDK must not add the attempt to _pendingWrites_.
+    - `(RTMS13b5)` This clause is non-normative. When an attempt has no `extras`, Ably keeps those of the stored message, as it does for an append that has none. It replaces their `userClaim` with that of the client that sent the attempt, or removes it if that client has none, and keeps `privileged` only if that client has the `privileged-headers` capability.
+  - `(RTMS13c)` The `data` and `encoding` of an attempt, before the SDK encodes them per [RSL4](#RSL4), are those of the _content_, except that if the `data` of the _content_ is a number, a boolean or null, the `data` of the attempt must be the JSON text that represents it, with the `encoding` `json`. Only a patch sets the `data` of the _content_ to any of these ([TM9f2a](#TM9f2a)): the _content_ starts without null `data` ([RTL34e](#RTL34e), [RTL35e](#RTL35e)), and an append, update or delete leaves the `data` unchanged when the `Message` gives it as null. An SDK that does not distinguish null `data` from absent `data` must treat null `data` of the _content_ as absent here.
+  - `(RTMS13d)` If an attempt succeeds, the SDK must set _storedSequence_ to the attempt's sequence, _storedSequenceUnknown_ to `false` and _repairing_ to `false`, and confirm writes up to the value noted per [RTMS13b1](#RTMS13b1) ([RTMS15](#RTMS15)). Then, for as long as _heldWrites_ is not empty, it must remove the first write from _heldWrites_ and send it per [RTMS11](#RTMS11). If sending a write stops the stream ([RTMS11e](#RTMS11e)), the SDK must not send the writes after it, which [RTMS14](#RTMS14) removes from _heldWrites_.
+  - `(RTMS13e)` If an attempt fails, and the `ErrorInfo` reports a stored sequence number ([RTMS12f](#RTMS12f)), and fewer than 3 attempts have been made, the SDK must set _storedSequence_ to that number and _storedSequenceUnknown_ to `false`, and make another attempt. Otherwise, the SDK must stop the stream with the `ErrorInfo` ([RTMS14](#RTMS14)).
+  - `(RTMS13f)` If _stopError_ is present or _aborted_ is `true` when the outcome of an attempt becomes known, the SDK must ignore the outcome, and must not apply [RTMS13d](#RTMS13d) or [RTMS13e](#RTMS13e).
+  - `(RTMS13g)` This clause is non-normative. An attempt is numbered from the stored sequence number, so that Ably applies it on top of the writes that did apply. If the failed write did not report the stored sequence number, the attempt is numbered one more than the last write sent, which the stored sequence number cannot exceed, so that Ably does not acknowledge the attempt without applying it ([RTMS2c](#RTMS2c)). If that skips past the stored sequence number, Ably refuses it with a 40901 that reports the stored sequence number, and the next attempt is numbered from that.
+  - `(RTMS13h)` If the channel has a `cipher` channel option ([TB2b](#TB2b)) when the SDK is to send an attempt ([RTMS13b4](#RTMS13b4)), the SDK must not send it, and must instead stop the stream with an `ErrorInfo` with `code` 40000 and `statusCode` 400 ([RTMS14](#RTMS14)). The SDK must make this check at the point at which [RTL32](#RTL32) would otherwise encrypt the `Message`, so that it never sends an attempt encrypted.
+- `(RTMS14)` To stop the stream with an `ErrorInfo`, the SDK must set _stopError_ to it and _repairing_ to `false`, remove every write from _heldWrites_ without sending it, and fail every pending call to `flush` ([RTMS16](#RTMS16)) and `close` ([RTMS17](#RTMS17)) with it. The SDK should log the error.
+- `(RTMS15)` To confirm writes up to an index, if the index is more than _confirmedCount_, the SDK must set _confirmedCount_ to the index, and resolve every pending call to `flush` ([RTMS16](#RTMS16)) and `close` ([RTMS17](#RTMS17)) whose target is not more than it.
+  - `(RTMS15a)` This clause is non-normative. Once a write is confirmed, it has applied, either by itself or as part of a repair. The exception is the `name` and `extras` of an append, which Ably may discard if another append follows it ([RTMS3b1](#RTMS3b1)).
+- `(RTMS16)` `MessageStream#flush` function:
+  - `(RTMS16a)` If _stopError_ is present, `flush` must fail with it.
+  - `(RTMS16b)` Otherwise, if _aborted_ is `true`, `flush` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+  - `(RTMS16c)` Otherwise, the target of the call is the value of _writeCount_ when `flush` is called. If _confirmedCount_ is at least the target, `flush` must resolve. Otherwise, the call is pending until it is resolved per [RTMS15](#RTMS15), or fails per [RTMS14](#RTMS14) or [RTMS18e](#RTMS18e).
+  - `(RTMS16d)` `flush` must not change the state of the stream. Writes may be made after it is called.
+- `(RTMS17)` `MessageStream#close` function:
+  - `(RTMS17a)` Takes an optional `Message` and an optional `MessageOperation`.
+  - `(RTMS17b)` If `close` has been called before, it must return the same result as the first call, ignore its arguments, and do nothing else. For example, in a language in which `close` returns a promise, it must return the same promise as the first call.
+  - `(RTMS17c)` Otherwise, if a `Message` is supplied, the SDK must first call `append` ([RTMS7](#RTMS7)) with the `Message` and `MessageOperation`. If `append` fails, `close` must not fail immediately: the SDK must keep the `ErrorInfo` for [RTMS17e](#RTMS17e).
+  - `(RTMS17d)` The SDK must then set _closed_ to `true`, so that the stream refuses any further write ([RTMS6b2](#RTMS6b2)), even if `append` failed per [RTMS17c](#RTMS17c).
+  - `(RTMS17e)` `close` must then behave as `flush` ([RTMS16](#RTMS16)) does, except that if `append` failed per [RTMS17c](#RTMS17c) and `flush` would resolve, `close` must instead fail with the `ErrorInfo` that `append` failed with.
+- `(RTMS18)` `MessageStream#abort` function:
+  - `(RTMS18a)` Takes an optional `Message` and an optional `MessageOperation`. It must return without waiting for the outcome of any write, and return no value.
+  - `(RTMS18b)` If _aborted_ is `true`, `abort` must do nothing.
+  - `(RTMS18c)` Otherwise, the SDK must set _aborted_ to `true`, and remove every write from _heldWrites_ without sending it. As a result, the SDK ignores the outcomes of the writes and repair attempts already sent ([RTMS12a](#RTMS12a), [RTMS13f](#RTMS13f)), and makes no further repair.
+  - `(RTMS18d)` If a `Message` is supplied, the SDK must send it as `RealtimeChannel#deleteMessage` does if _deleted_ is `true`, and otherwise as `RealtimeChannel#updateMessage` does ([RTL32](#RTL32)), except that the `serial` of the `Message` sent must be the stream's `serial`, and its `version` must hold the attributes of the supplied `MessageOperation`, if any, and no `sequence`. The SDK must send it even if _stopError_ is present. It must not wait for its outcome, nor repair the message if it fails; it should log a failure. However, if the channel has a `cipher` channel option ([TB2b](#TB2b)) when the SDK is to send the `Message`, the SDK must not send it, and should log that it did not; it must make this check at the point at which [RTL32](#RTL32) would otherwise encrypt the `Message`.
+  - `(RTMS18e)` If _stopError_ is absent, the SDK must fail every pending call to `flush` and `close` with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+  - `(RTMS18f)` This clause is non-normative. The message sent per [RTMS18d](#RTMS18d) has no `version.sequence`, so that Ably applies it whatever the stored sequence number is, which the stream does not know after a write has failed ([RTMS2e](#RTMS2e)). It is sent as a delete once the stream has deleted its message, since Ably would apply an update to a deleted message by making it no longer deleted.
 
 ### EventEmitter mixin / interface {#eventemitter}
 
@@ -1263,6 +1393,7 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
     - `(TM2s3)` `clientId` - string
     - `(TM2s4)` `description` - string
     - `(TM2s5)` `metadata` - Dict\<String, string\> - used to contain any arbitrary key value pairs of type string.
+    - `(TM2s6)` `sequence` - Integer (optional) - the message's sequence number, which orders the writes that a `MessageStream` makes to the message ([RTMS2](#RTMS2)). Ably omits it while the sequence number is 0.
   - `(TM2u)` `annotations` - an object of type `MessageAnnotations`. If not set on the wire, the SDK must set it to an empty `MessageAnnotations` object.
   - `(TM2v)` `patches` `MessagePatches` (optional) - the changes that a message whose `action` is `MESSAGE_PATCH` makes to the message identified by its `serial`. The user populates it on the `Message` passed to `RestChannel#patchMessage` ([RSL15](#RSL15)) or `RealtimeChannel#patchMessage` ([RTL32](#RTL32)). It is decoded on receipt per [MPD4](#MPD4).
 - `(TM4)` `Message` has constructors `constructor(name: String?, data: Data?)` and `constructor(name: String?, data: Data?, clientId: String?)`.
@@ -2447,6 +2578,19 @@ Each type, method, and attribute is labelled with the name of one or more clause
       getMessageVersions(serial: String, params?: Dict<String, Stringifiable>) => io PaginatedResult<Message> // RTL31
       appendMessage(Message, operation?: MessageOperation, params?: Dict<String, Stringifiable>) => io UpdateDeleteResult // RTL32
       patchMessage(Message, operation?: MessageOperation, params?: Dict<String, Stringifiable>) => io UpdateDeleteResult // RTL32
+      newMessageStream(Message) => io MessageStream // RTL34
+      adoptMessageStream(Message) -> MessageStream // RTL35
+
+    class MessageStream: // RTMS*
+      serial: String // RTMS3a
+      message: Message // RTMS3b
+      append(Message, operation?: MessageOperation) // RTMS7
+      update(Message, operation?: MessageOperation) // RTMS8
+      patch(Message, operation?: MessageOperation) // RTMS9
+      delete(Message?, operation?: MessageOperation) // RTMS10
+      flush() => io // RTMS16
+      close(Message?, operation?: MessageOperation) => io // RTMS17
+      abort(Message?, operation?: MessageOperation) // RTMS18
 
     class MessageFilter: // MFI*
       isRef: bool // MFI2a
@@ -3113,6 +3257,7 @@ Each type, method, and attribute is labelled with the name of one or more clause
       clientId: string? // TM2s3
       description: string? // TM2s4
       metadata: Dict<string, string>? //TM2s5
+      sequence: Int? // TM2s6
 
     interface Subscription: // SUB*
       unsubscribe() // SUB2a

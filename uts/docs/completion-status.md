@@ -237,6 +237,8 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | RTL28 | GetMessage function | Yes — `realtime/unit/channels/channel_get_message.md` (proxies to RSL11 tests), `realtime/integration/mutable_messages_test.md` |
 | RTL31 | GetMessageVersions function | Yes — `realtime/unit/channels/channel_message_versions.md` (proxies to RSL14 tests), `realtime/integration/mutable_messages_test.md` |
 | RTL32 | UpdateMessage/DeleteMessage/AppendMessage/PatchMessage (RTL32a–RTL32g) | Yes — `realtime/unit/channels/channel_update_delete_message.md`, `realtime/unit/channels/channel_patch_message.md`, `realtime/integration/mutable_messages_test.md` |
+| RTL34 | NewMessageStream function (RTL34a–RTL34f) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
+| RTL35 | AdoptMessageStream function (RTL35a–RTL35e) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
 
 ### RealtimePresence
 
@@ -266,6 +268,17 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | Spec item | Description | UTS test spec |
 |-----------|-------------|---------------|
 | RTAN1–RTAN5 | Annotations publish/delete/get/subscribe/unsubscribe | Yes — `realtime/unit/channels/channel_annotations.md`, `realtime/integration/mutable_messages_test.md` |
+
+### MessageStream
+
+| Spec item | Description | UTS test spec |
+|-----------|-------------|---------------|
+| RTMS1–RTMS2 | Overview and Ably's handling of `version.sequence` | Information only; `realtime/integration/message_stream_test.md` checks Ably's handling (RTMS2b–RTMS2d) |
+| RTMS3 | Attributes (`serial`, `message`) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
+| RTMS4–RTMS5 | Internal state and writes | Yes — `realtime/unit/channels/message_stream.md` (through the behaviour they define) |
+| RTMS6–RTMS10 | append/update/patch/delete (RTMS6a–RTMS10b) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
+| RTMS11–RTMS15 | Sending, outcomes, repair, stopping, confirmation | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` (RTMS11, RTMS12f, RTMS13) |
+| RTMS16–RTMS18 | flush/close/abort | Yes — `realtime/unit/channels/message_stream.md` |
 
 ### EventEmitter
 
@@ -313,7 +326,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 
 | Spec item | Description | UTS test spec |
 |-----------|-------------|---------------|
-| TM1–TM9 | Message (TM1–TM9g4) | Partial — `rest/unit/types/message_types.md` covers TM1–TM5; `rest/unit/types/mutable_message_types.md` covers TM2j, TM2r, TM2s, TM2u, TM5, TM8; `rest/unit/types/message_patch_types.md` covers TM2v, TM5 (`MESSAGE_PATCH`); `rest/unit/types/message_apply_patch.md` covers TM9, with `realtime/integration/mutable_messages_test.md` checking it against the message Ably stores; `realtime/unit/channels/message_field_population.md` covers TM2a, TM2c, TM2f (realtime field population) |
+| TM1–TM9 | Message (TM1–TM9g4) | Partial — `rest/unit/types/message_types.md` covers TM1–TM5; `rest/unit/types/mutable_message_types.md` covers TM2j, TM2r, TM2s, TM2u, TM5, TM8; `rest/unit/types/message_patch_types.md` covers TM2v, TM5 (`MESSAGE_PATCH`); `rest/unit/types/message_apply_patch.md` covers TM9, with `realtime/integration/mutable_messages_test.md` checking it against the message Ably stores; `realtime/unit/channels/message_field_population.md` covers TM2a, TM2c, TM2f (realtime field population); `realtime/unit/channels/message_stream.md` and `realtime/integration/message_stream_test.md` cover TM2s6 |
 | DE1–DE2 | DeltaExtras | |
 | MPA1–MPA2 | MessagePatches | Yes — `rest/unit/types/message_patch_types.md` |
 | MPD1–MPD4 | MessagePatchDataOperation | Yes — `rest/unit/types/message_patch_types.md` (MPD2, MPD4); `rest/unit/channel/patch_message.md` (MPD3, including MPD3f), `realtime/unit/channels/channel_patch_message.md` (MPD3); `rest/integration/mutable_messages.md` (MPD3), `realtime/integration/mutable_messages_test.md` (MPD4); `realtime/integration/proxy/message_patch_decoding.md` (MPD4, an unknown op) |
@@ -447,9 +460,10 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | **Realtime client** (RTC) | 14 | 14 | Full |
 | **Connection** (RTN) | 23 | 19 | Partial |
 | **Realtime channels** (RTS) | 5 | 5 | Full |
-| **Realtime channel** (RTL) | 28 | 26 | Partial |
+| **Realtime channel** (RTL) | 30 | 28 | Partial |
 | **Realtime presence** (RTP) | 15 | 15 | Full |
 | **Realtime annotations** (RTAN) | 5 | 5 | Full |
+| **Message stream** (RTMS) | 18 | 18 | Full |
 | **EventEmitter** (RTE) | 6 | 0 | None |
 | **Backoff/jitter** (RTB) | 1 | 1 | Full |
 | **Wrapper SDK** (WP) | 7 | 0 | None |
