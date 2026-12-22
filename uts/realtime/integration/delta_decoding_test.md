@@ -1,6 +1,6 @@
 # Delta Decoding Integration Tests
 
-Spec points: `PC3`, `PC3a`, `RTL18`, `RTL18b`, `RTL18c`, `RTL19b`, `RTL20`
+Spec points: `PC3`, `PC3a`, `RTL18`, `RTL18b`, `RTL18c`, `RTL19b`, `RTL19d`, `RTL20`
 
 ## Test Type
 Integration test against Ably sandbox
@@ -236,6 +236,103 @@ LOG "Decoder was called " + str(decode_count) + " times for " + str(message_coun
 ### Cleanup
 ```pseudo
 client.close()
+```
+
+---
+
+## RTL19d - Occupancy message does not affect the base payload
+
+**Test ID**: `realtime/integration/RTL19d/occupancy-not-base-0`
+
+**Spec requirement:** The stored base payload, and the `id` stored with it, must only
+be updated when processing a `Message` whose `action` is `MESSAGE_CREATE`.
+
+Tests that a delta is decoded correctly when an inband occupancy message, which has an
+`action` of `META`, is received between it and the message it was generated from.
+
+Occupancy is used because the server still generates a delta across it. After other
+kinds of interleaved message, such as presence, the server sends the next message in
+full, so a test using those would pass whether or not the SDK was correct.
+
+### Setup
+```pseudo
+channel_name = "delta-RTL19d-" + random_id()
+
+decode_count = 0
+counting_decoder = VCDiffDecoder(
+  onDecode: (delta, base) => {
+    decode_count++
+  }
+)
+
+client = Realtime(options: ClientOptions(
+  key: api_key,
+  endpoint: "nonprod:sandbox",
+  useBinaryProtocol: PROTOCOL == "msgpack",
+  plugins: { vcdiff: counting_decoder }
+))
+
+other_client = Realtime(options: ClientOptions(
+  key: api_key,
+  endpoint: "nonprod:sandbox",
+  useBinaryProtocol: PROTOCOL == "msgpack"
+))
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.connected
+
+channel = client.channels.get(channel_name, options: ChannelOptions(
+  params: { "delta": "vcdiff", "occupancy": "metrics" }
+))
+
+received_messages = []
+occupancy_count = 0
+channel.subscribe((msg) => {
+  IF msg.name == "[meta]occupancy":
+    occupancy_count++
+  ELSE:
+    received_messages.append(msg)
+})
+
+AWAIT channel.attach()
+
+# Fail the test if the channel reattaches (decode failure)
+channel.on(ChannelEvent.attaching, (change) => {
+  FAIL("Channel reattaching due to decode failure: " + change.reason)
+})
+
+AWAIT channel.publish("0", test_data[0])
+WAIT UNTIL length(received_messages) == 1
+  WITH timeout: 15 seconds
+
+# Attaching another client changes the occupancy, causing an occupancy message
+occupancy_count_before = occupancy_count
+other_client.connect()
+AWAIT other_client.channels.get(channel_name).attach()
+WAIT UNTIL occupancy_count > occupancy_count_before
+  WITH timeout: 15 seconds
+
+AWAIT channel.publish("1", test_data[1])
+WAIT UNTIL length(received_messages) == 2
+  WITH timeout: 15 seconds
+```
+
+### Assertions
+```pseudo
+ASSERT received_messages[0].data == test_data[0]
+ASSERT received_messages[1].data == test_data[1]
+
+# The second message was sent as a delta, so the stored base payload was used
+ASSERT decode_count == 1
+```
+
+### Cleanup
+```pseudo
+client.close()
+other_client.close()
 ```
 
 ---
