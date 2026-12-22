@@ -1,6 +1,6 @@
 # REST Channel PatchMessage Tests
 
-Spec points: `RSL15`, `RSL15a`, `RSL15b`, `RSL15b1`, `RSL15e`, `RSL15g`, `RSL15h`, `MPD3`, `MPD3a`, `MPD3b`, `MPD3c`, `MPD3d`, `MPD3e`
+Spec points: `RSL15`, `RSL15a`, `RSL15b`, `RSL15b1`, `RSL15e`, `RSL15g`, `RSL15h`, `MPD3`, `MPD3a`, `MPD3b`, `MPD3c`, `MPD3d`, `MPD3e`, `MPD3f`
 
 ## Test Type
 Unit test with mocked HTTP client
@@ -287,6 +287,77 @@ FOR op IN [
   ASSERT error.statusCode == 400
 
 ASSERT captured_requests.length == 0
+```
+
+---
+
+## MPD3f — patchMessage fails on an operation without the form its op requires
+
+**Test ID**: `rest/unit/MPD3f/patch-operations-rejected-0`
+
+| Spec | Requirement |
+|------|-------------|
+| MPD3f1 | A `set` whose `data` is absent is refused |
+| MPD3f2 | An `append` whose `data` is neither a string nor binary, or that has an `encoding`, is refused |
+| MPD3f3 | A `remove` that has an `encoding`, or `data` other than `null`, is refused |
+| MPD3f4 | An operation whose `op` is not `set`, `append` or `remove` is refused |
+| MPD3d | A `remove` whose `data` is `null` is sent without `data` or `encoding` |
+
+Tests that each operation that does not have the form its `op` requires fails `patchMessage()` with 40000 without sending a request, and that a `remove` with `null` `data` is still sent.
+
+### Setup
+```pseudo
+captured_requests = []
+
+mock_http = MockHttpClient(
+  onConnectionAttempt: (conn) => conn.respond_with_success(),
+  onRequest: (req) => {
+    captured_requests.append(req)
+    req.respond_with(200, { "versionSerial": "vs1" })
+  }
+)
+install_mock(mock_http)
+
+client = Rest(options: ClientOptions(key: "appId.keyId:keySecret", useBinaryProtocol: false))
+channel = client.channels.get("test-MPD3f-${random_id()}")
+```
+
+### Test Cases
+
+| ID | Spec | Operation |
+|----|------|-----------|
+| 1 | MPD3f1 | `MessagePatchDataOperation(op: "set", path: "/a")` |
+| 2 | MPD3f2 | `MessagePatchDataOperation(op: "append", path: "/text")` |
+| 3 | MPD3f2 | `MessagePatchDataOperation(op: "append", path: "/count", data: 1)` |
+| 4 | MPD3f2 | `MessagePatchDataOperation(op: "append", path: "/text", data: "\"x\"", encoding: "json")` |
+| 5 | MPD3f3 | `MessagePatchDataOperation(op: "remove", path: "/a", data: "x")` |
+| 6 | MPD3f3 | `MessagePatchDataOperation(op: "remove", path: "/a", encoding: "json")` |
+| 7 | MPD3f4 | `MessagePatchDataOperation(op: "move", path: "/a", data: "/b")` |
+
+Row 3 is not applicable to an SDK whose `MessagePatchDataOperation` cannot hold a number in the `data` of an `append`, and row 7 to one whose `op` cannot hold an unknown value.
+
+### Test Steps and Assertions
+```pseudo
+FOR EACH test_case IN test_cases:
+  AWAIT channel.patchMessage(Message(
+    serial: "s1",
+    patches: MessagePatches(data: [
+      MessagePatchDataOperation(op: "set", path: "/ok", data: "fine"),
+      test_case.operation
+    ])
+  )) FAILS WITH error
+  ASSERT error.code == 40000
+  ASSERT error.statusCode == 400
+
+ASSERT captured_requests.length == 0
+
+# MPD3d — a remove whose data is null is sent, without data or encoding
+AWAIT channel.patchMessage(Message(
+  serial: "s1",
+  patches: MessagePatches(data: [MessagePatchDataOperation(op: "remove", path: "/a", data: null)])
+))
+ASSERT captured_requests.length == 1
+ASSERT parse_json(captured_requests[0].body)["patches"]["data"] == [{ "op": "remove", "path": "/a" }]
 ```
 
 ---
