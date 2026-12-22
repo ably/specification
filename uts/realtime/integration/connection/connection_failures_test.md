@@ -14,19 +14,8 @@ transports.
 
 ## Sandbox Setup
 
-```pseudo
-BEFORE ALL TESTS:
-  response = POST https://sandbox.realtime.ably-nonprod.net/apps
-    WITH body from ably-common/test-resources/test-app-setup.json
-
-  app_config = parse_json(response.body)
-  api_key = app_config.keys[0].key_str
-  app_id = app_config.app_id
-
-AFTER ALL TESTS:
-  DELETE https://sandbox.realtime.ably-nonprod.net/apps/{app_id}
-    WITH Authorization: Basic {api_key}
-```
+No app is provisioned for the whole file. RTN14a connects with credentials for an
+application that does not exist, and RTN14g provisions and deletes its own app.
 
 ---
 
@@ -71,7 +60,7 @@ CLOSE_CLIENT(client)
 
 ---
 
-## RTN14g - Revoked key causes FAILED
+## RTN14g - Key of a deleted app causes FAILED
 
 **Test ID**: `realtime/integration/RTN14g/revoked-key-failed-0`
 
@@ -79,19 +68,34 @@ CLOSE_CLIENT(client)
 |------|-------------|
 | RTN14g | An ERROR ProtocolMessage with an empty channel for reasons other than token error causes FAILED |
 
-**Spec requirement:** When connecting with a key that has been revoked or belongs
-to a deleted app, the server sends a non-token ERROR and the connection transitions
-to FAILED.
+**Spec requirement:** When connecting with a key that belongs to a deleted app, the
+server sends a non-token ERROR and the connection transitions to FAILED.
 
-Note: This test uses a syntactically valid but non-existent app ID. The server
-rejects the connection with a 404 or 401 error, which is not a token error
-(not in the 40140-40149 range), so RTN14g applies.
+The key is one the server issued: the test provisions an app, captures its key and
+deletes the app before connecting. The sandbox has no endpoint for revoking a key,
+so this covers the deleted-app half of the requirement only.
+
+Note: the server answers a deleted app's key with either `40300` / `403`
+("Application ... disabled") or `40400` / `404` ("No application found"), and a
+test cannot choose which. Each server instance caches the apps it has served. An
+instance that has the app cached marks it deleted and returns `40300`. An instance
+that does not have it looks the app up, finds nothing and returns `40400`. Which
+instance answers a connection attempt is up to the load balancer, so the
+assertions accept either pair. Both are non-token errors, so RTN14g applies to
+both.
 
 ### Setup
 ```pseudo
-# Use a key with a valid format but non-existent app
+doomed = parse_json(POST https://sandbox.realtime.ably-nonprod.net/apps
+  WITH body from ably-common/test-resources/test-app-setup.json)
+doomed_key = doomed.keys[0].key_str
+
+response = DELETE https://sandbox.realtime.ably-nonprod.net/apps/{doomed.app_id}
+  WITH Authorization: Basic {doomed_key}
+ASSERT response.status == 204
+
 client = Realtime(options: ClientOptions(
-  key: "nonexistent.keyname:keysecret",
+  key: doomed_key,
   endpoint: "nonprod:sandbox",
   autoConnect: false,
   useBinaryProtocol: false
@@ -109,8 +113,8 @@ AWAIT_STATE client.connection.state == FAILED
 ```pseudo
 ASSERT client.connection.state == FAILED
 ASSERT client.connection.errorReason IS NOT NULL
-# Server returns 40005 (invalid key) or similar non-token error
-ASSERT client.connection.errorReason.code < 40140 OR client.connection.errorReason.code >= 40150
+ASSERT (client.connection.errorReason.code == 40300 AND client.connection.errorReason.statusCode == 403)
+    OR (client.connection.errorReason.code == 40400 AND client.connection.errorReason.statusCode == 404)
 
 CLOSE_CLIENT(client)
 ```

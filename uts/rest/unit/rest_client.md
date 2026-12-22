@@ -549,6 +549,8 @@ ASSERT client.clientId == client.auth.clientId
 
 Tests that TLS setting controls protocol used.
 
+The client authenticates with a token rather than a key. RSC18 makes Basic Auth over HTTP an error, and an implementation may raise it as early as construction (see `basic-auth-over-http-rejected-1`), so a key-based client cannot be relied on to reach the request when `tls` is false. Token auth is permitted over HTTP, so both cases are valid whenever the implementation applies that check.
+
 ### Test Cases
 
 | ID | tls | Expected Scheme |
@@ -576,7 +578,7 @@ FOR EACH test_case IN test_cases:
   captured_requests = []
 
   client = Rest(options: ClientOptions(
-    key: "appId.keyId:keySecret",
+    token: "some-token-string",
     tls: test_case.tls
   ))
 
@@ -595,6 +597,8 @@ FOR EACH test_case IN test_cases:
 **Spec requirement:** RSC18 / RSA1 — Any attempt to use Basic Auth (API key) over HTTP without TLS must result in an error, as private keys cannot be submitted over an insecure connection. Token authentication is permitted over HTTP.
 
 Tests that Basic authentication is rejected when TLS is disabled. The spec imposes no timing on when the error surfaces, so the failure is accepted whether it is raised at construction time or when the first request is attempted; the only requirement is that no request reaches the transport carrying the key over plaintext.
+
+The request is an authenticated one. `time()` is unauthenticated (RSC16) and sends no `Authorization` header, so an implementation that rejects Basic Auth when a request is made has nothing to reject on `time()` and rightly lets it through.
 
 ### Setup
 ```pseudo
@@ -618,8 +622,8 @@ TRY:
     key: "appId.keyId:keySecret",
     tls: false
   ))
-  # Attempt a request; the client may instead have failed at construction above.
-  AWAIT client.time()
+  # Attempt an authenticated request; the client may instead have failed at construction above.
+  AWAIT client.request("GET", "/channels/test", version: 3)
 CATCH e:
   error = e
 END
@@ -635,14 +639,26 @@ ASSERT error.message CONTAINS "insecure" OR error.message CONTAINS "TLS"
 ASSERT captured_requests.length == 0
 ```
 
-### Note
-Token auth over HTTP should be allowed. Only Basic auth (API key) should be rejected.
+---
 
-### Additional Test - Token auth over HTTP allowed
+## RSC18 - Token auth over HTTP allowed
+
+**Test ID**: `rest/unit/RSC18/token-auth-over-http-allowed-2`
+
+**Spec requirement:** RSC18 rejects only Basic Auth over HTTP. Token authentication is permitted over HTTP.
+
+Tests that an authenticated request with token auth is sent over HTTP when TLS is disabled. The request is an authenticated one so that the token is actually sent: `time()` is unauthenticated (RSC16) and would pass without exercising token auth at all.
+
+### Setup
 ```pseudo
+captured_requests = []
+
 mock_http = MockHttpClient(
   onConnectionAttempt: (conn) => conn.respond_with_success(),
-  onRequest: (req) => req.respond_with(200, [1234567890000])
+  onRequest: (req) => {
+    captured_requests.append(req)
+    req.respond_with(200, {"channelId": "test"})
+  }
 )
 install_mock(mock_http)
 
@@ -650,10 +666,19 @@ client = Rest(options: ClientOptions(
   token: "some-token-string",
   tls: false
 ))
+```
 
-result = AWAIT client.time()
-# Should succeed - token auth over HTTP is permitted
-ASSERT result IS valid
+### Test Steps
+```pseudo
+response = AWAIT client.request("GET", "/channels/test", version: 3)
+```
+
+### Assertions
+```pseudo
+ASSERT response.statusCode == 200
+ASSERT captured_requests.length == 1
+ASSERT captured_requests[0].url.scheme == "http"
+ASSERT captured_requests[0].headers["Authorization"] STARTS WITH "Bearer "
 ```
 
 ---

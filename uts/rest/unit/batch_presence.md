@@ -32,6 +32,11 @@ With `X-Ably-Version >= 3` (sent by all current SDKs), the server returns a
 
 - **All success, mixed, and all failure** return HTTP 200 with this format.
 - **Server-level errors** (HTTP 500, 401, etc.) return an error object: `{"error": {...}}`.
+- **A channel with no presence members** gets a success result with no `presence`
+  key at all (`{"channel": "ch-c"}`), not `"presence": []`. The SDK sets the absent
+  key to an empty array (BGR2b1); a result is a failure if and only if it has an
+  `error` attribute (BGR2b2). Most mocks below send `"presence": []` explicitly;
+  `BGR2_3` sends the wire shape.
 
 The SDK passes through this response directly — no client-side normalisation
 is needed because the server provides `successCount`, `failureCount`, and `results`.
@@ -323,6 +328,67 @@ success = result.results[0]
 ASSERT success IS BatchPresenceSuccessResult
 ASSERT success.channel == "empty-channel"
 ASSERT success.presence.length == 0
+```
+
+### BGR2_3 - Absent presence key defaults to an empty array
+
+**Test ID**: `rest/unit/BGR2b1/absent-presence-empty-array-0`
+
+| Spec | Requirement |
+|------|-------------|
+| BGR2b1 | A `presence` attribute not received over the wire is set to an empty array |
+| BGR2b2 | A per-channel result is a failure if and only if it has an `error` attribute |
+
+The server omits the `presence` key from the result for a channel with no members,
+rather than sending `"presence": []`. This mock sends that wire shape for one channel
+alongside a populated channel, as the server does.
+
+```pseudo
+mock_http = MockHTTP(
+  onRequest: (request) => {
+    RETURN HttpResponse(status: 200, body: {
+      "successCount": 2,
+      "failureCount": 0,
+      "results": [
+        { "channel": "empty-channel" },
+        {
+          "channel": "populated-channel",
+          "presence": [
+            {
+              "clientId": "client-1",
+              "action": 1,
+              "connectionId": "conn-abc",
+              "id": "conn-abc:0:0",
+              "timestamp": 1700000000000,
+              "data": "hello"
+            }
+          ]
+        }
+      ]
+    })
+  }
+)
+
+client = Rest(options: ClientOptions(key: "fake.key:secret"), httpClient: mock_http)
+
+result = AWAIT client.batchPresence(["empty-channel", "populated-channel"])
+
+ASSERT result.results.length == 2
+
+# No `error` attribute, so a success result (BGR2b2) even without `presence`
+empty = result.results[0]
+ASSERT empty IS BatchPresenceSuccessResult
+ASSERT empty.channel == "empty-channel"
+
+# The absent key is an empty array, not null or undefined (BGR2b1)
+ASSERT empty.presence IS List
+ASSERT empty.presence.length == 0
+
+# A result that does carry `presence` is unaffected
+populated = result.results[1]
+ASSERT populated IS BatchPresenceSuccessResult
+ASSERT populated.presence.length == 1
+ASSERT populated.presence[0].clientId == "client-1"
 ```
 
 ---
