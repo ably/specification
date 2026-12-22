@@ -498,12 +498,13 @@ AWAIT_STATE client.connection.state == ConnectionState.failed
 ASSERT client.connection.state == ConnectionState.failed
 
 # Error reason reflects the token error
-# NOTE: ably-js reports error code 40171 ("Token not renewable") rather than the injected
-# 40142, because the SDK detects it has no means to renew (no key, no authCallback, no
-# authUrl) and substitutes a more specific error code before transitioning to FAILED.
+# RSA4a2: the SDK reports error code 40171 rather than the injected 40142, because it
+# has no means to renew the token (no key, no authCallback, no authUrl).
+# The statusCode is deliberately not asserted: RSA4a2 specifies the error code but not
+# the HTTP status, and SDKs differ (ably-js and ably-python use 403, matching the
+# ably-common error catalogue; not every SDK does).
 ASSERT client.connection.errorReason IS NOT null
 ASSERT client.connection.errorReason.code == 40171
-ASSERT client.connection.errorReason.statusCode == 401
 
 # State changes should show the transition to FAILED
 # (may pass through DISCONNECTED briefly before FAILED)
@@ -1005,8 +1006,9 @@ ASSERT ws_connects[1].queryParams["resume"] IS NOT null
 
 # RTN19a: The MESSAGE frame was sent on both transports (original + resend)
 message_frames = log.filter(e =>
-  e.type == "ws_frame_to_server" AND
-  e.message.action == "MESSAGE"
+  e.type == "ws_frame" AND
+  e.direction == "client_to_server" AND
+  e.message.action == 15  # MESSAGE
 )
 ASSERT message_frames.length >= 2
 

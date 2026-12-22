@@ -886,7 +886,7 @@ The threading and/or asynchronous model for each realtime library will vary by l
     - `(RTP2d2)` It must be added to the presence map with the action set to `PRESENT`
     - `(RTP2e)` This clause has been replaced by `RTP2h1`. It was valid up to and including specification version `3.0.0`.
     - `(RTP2f)` This clause has been replaced by `RTP2h2`. It was valid up to and including specification version `3.0.0`.
-  - `(RTP2h)` When a presence message with an action of `LEAVE` arrives, if and only if there is a member with a matching `memberKey` currently in the presence map (and the incoming event satisfies the `RTP2b` newness check against it):
+  - `(RTP2h)` When a presence message with an action of `LEAVE` arrives, if and only if there is a member with a matching `memberKey` currently in the presence map or a `SYNC` is in progress (and the incoming event satisfies the `RTP2b` newness check against the existing member, if any):
     - `(RTP2h1)` If a `SYNC` is not in progress:
       - `(RTP2h1a)` The incoming message must be emitted to `RealtimePresence` subscribers (with an event name set to the stringified form of the `LEAVE` action)
       - `(RTP2h1b)` That member must be deleted from the presence map
@@ -921,7 +921,7 @@ The threading and/or asynchronous model for each realtime library will vary by l
   - `(RTP5b)` If a channel enters the `ATTACHED` state then all queued presence messages will be sent immediately. A presence `SYNC` may be initiated per [`RTP1`](#RTP1)
 - `(RTP16)` Connection state conditions:
   - `(RTP16a)` If the channel is `ATTACHED` then the presence messages are handled per `RTL6c1` and `RTL6c2`. (That is: they should be sent to the connection, to be published immediately if the connection is `CONNECTED`, else if the connection state and `queueMessages` option allows they may be placed in a connection-wide queue to be published once the connection becomes `CONNECTED`, else rejected)
-  - `(RTP16b)` If the channel is `ATTACHING` or `INITIALIZED`, then if `ClientOptions.queueMessages` is `true`, the presence messages should be queued at a channel level, to be handled per `RTP16a` once the channel becomes `ATTACHED`, or failed per [`RTL11`](#RTL11)
+  - `(RTP16b)` If the channel is `ATTACHING` or `INITIALIZED`, then if `ClientOptions.queueMessages` is `true` and the connection state permits an attach (see [`RTL4b`](#RTL4b)), the presence messages should be queued at a channel level, to be handled per `RTP16a` once the channel becomes `ATTACHED`, or failed per [`RTL11`](#RTL11)
   - `(RTP16c)` In any other case the operation should result in an error
 - `(RTP6)` `RealtimePresence#subscribe` function:
   - `(RTP6a)` Subscribe with a single listener argument subscribes a listener to all presence messages
@@ -973,6 +973,9 @@ The threading and/or asynchronous model for each realtime library will vary by l
     - `(RTP11c1)` `waitForSync` (default `true`). When `true`, method will wait until `SYNC` is complete before returning a list of members. When `false`, known set of presence members is returned immediately, which may be incomplete if the `SYNC` is not finished
     - `(RTP11c2)` `clientId` filters members by the provided `clientId`
     - `(RTP11c3)` `connectionId` filters members by the provided `connectionId`
+  - `(RTP11g)` While `get` waits for the `SYNC` to complete per [`RTP11c1`](#RTP11c1), if the channel is in, or enters, the `DETACHED`, `SUSPENDED` or `FAILED` state before the `SYNC` completes, the `get` call must stop waiting and fail. The SDK must check the channel state when the wait begins, since the channel may have changed state after the [`RTP11e`](#RTP11e) procedure completed, as well as on each subsequent channel state change:
+    - `(RTP11g1)` If the channel is `SUSPENDED`, the `get` call must fail with the `ErrorInfo` described in [`RTP11d`](#RTP11d)
+    - `(RTP11g2)` If the channel is `DETACHED` or `FAILED`, the `get` call must fail with an `ErrorInfo` with `code` `90001` and `statusCode` `400`, with a `message` indicating that the presence members could not be retrieved because the channel is in that state, and with `cause` set to the channel's `errorReason`, if any
 - `(RTP12)` `RealtimePresence#history` function:
   - `(RTP12a)` Supports all the same params as `RestPresence#history`
   - `(RTP12c)` Returns a `PaginatedResult` page containing the first page of messages in the `PaginatedResult#items` attribute returned from the history request
@@ -1432,11 +1435,11 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
     - `(TM9d2)` `data` and `encoding` - the result of applying the data operations of the patch, per [TM9f](#TM9f)
     - `(TM9d3)` `extras` - the result of applying the extras operations of the patch, per [TM9g](#TM9g)
     - `(TM9d4)` `version` - set to the `version` of the patch
-  - `(TM9e)` If any operation of the patch cannot be applied, as specified by the clauses below, `applyPatch` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400, and must not return a result. The `message` of the `ErrorInfo` should identify the operation that could not be applied, by its index in `patches.data` or `patches.extras.headers`.
+  - `(TM9e)` If any operation of the patch cannot be applied, as specified by the clauses below, `applyPatch` must fail with an `ErrorInfo` with `code` 40038 and `statusCode` 400, and must not return a result. The `message` of the `ErrorInfo` should identify the operation that could not be applied, by its index in `patches.data` or `patches.extras.headers`.
   - `(TM9f)` The SDK must apply the operations of `patches.data` ([MPA2a](#MPA2a)) in order, each to the `data` that results from the previous one, starting with the `data` of the message:
-    - `(TM9f1)` An operation whose `op` is not `set`, `append` or `remove` cannot be applied, nor can an operation other than a `set` without a `path` ([TM9f2a](#TM9f2a)) whose `encoding` is neither absent nor `json` ([MPD2d](#MPD2d), [MPD4c](#MPD4c)).
+    - `(TM9f1)` An operation whose `op` is not `set`, `append` or `remove` cannot be applied, nor can an operation other than a `set` without a `path` ([TM9f2a](#TM9f2a)) whose `encoding` is not empty, which is the case only if its `data` could not be decoded ([MPD4](#MPD4)).
     - `(TM9f2)` An operation without a `path`, or with an empty `path`, applies to the whole of `data`:
-      - `(TM9f2a)` `set` replaces `data`. If the `encoding` of the operation is `json`, the resulting `data` is the JSON value that the operation's JSON text represents, which can be any JSON value, including a number, string, boolean or `null`, and the resulting `encoding` is empty. Otherwise, the resulting `data` and `encoding` are the `data` and `encoding` of the operation, whatever they are.
+      - `(TM9f2a)` `set` replaces `data`: the resulting `data` and `encoding` are the `data` and `encoding` of the operation, whatever they are.
       - `(TM9f2b)` `append`, if `data` is absent, and the `data` of the operation is a string or binary and the `encoding` of the operation is empty, sets `data` to the `data` of the operation. The resulting `encoding` is empty.
       - `(TM9f2c)` `append`, if `data` and the `data` of the operation are both strings or both binary, and both the `encoding` of the message and the `encoding` of the operation are empty, sets `data` to their concatenation. The resulting `encoding` is empty.
       - `(TM9f2d)` Any other `append`, and any `remove`, cannot be applied.
@@ -1448,7 +1451,7 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
       - `(TM9f3e)` `set`, if the parent is an array, and the last reference token is `-`, adds the value of the operation as a new element after the last one. If the last reference token is an index of an existing element, `set` replaces that element with the value of the operation. Otherwise, the operation cannot be applied.
       - `(TM9f3f)` `append` requires that the last reference token references an existing value that is a string, and that the `data` of the operation is a string and the `encoding` of the operation is empty; it replaces the value with the concatenation of the value and the `data` of the operation. Otherwise, including if the last reference token is `-`, the operation cannot be applied.
       - `(TM9f3g)` `remove` requires that the last reference token references an existing value; it removes the member from an object, or the element from an array, moving every later element to the index before it. Otherwise, including if the last reference token is `-`, the operation cannot be applied.
-      - `(TM9f3h)` The value of an operation is: the JSON value that its `data` represents, if its `encoding` is `json`; and otherwise its `data`.
+      - `(TM9f3h)` The value of an operation is its `data`.
       - `(TM9f3i)` An operation whose `data` is binary cannot be applied.
     - `(TM9f4)` If `data` is a JSON-encodable object or array, the result of an operation with a `path` must be a JSON-encodable object or array, as described by [TM9f3](#TM9f3). The SDK must add or set a member named by a reference token as an ordinary member of the object.
     - `(TM9f5)` If `data` is a string holding JSON text, the result of an operation with a `path` must be a string holding JSON text that represents the JSON value that results from applying the operation, as described by [TM9f3](#TM9f3), to the JSON value that `data` represents. The SDK may produce this text by any means, such as by parsing `data`, applying the operation to the parsed value, and serialising the result, or by editing the text of `data` in place.
@@ -1486,10 +1489,10 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
   - `(MPD2a)` `op` string - the operation: `set`, `append` or `remove`
   - `(MPD2b)` `path` string (optional) - a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) to a value inside `data`. Without a `path`, the operation applies to the whole of `data`.
   - `(MPD2c)` `data` string, binary, or any JSON-encodable value, including a number, boolean or `null` (optional) - the value that the operation uses. It is binary only for an operation without a `path`, which appends to or sets the whole of `data`.
-  - `(MPD2d)` `encoding` string (optional) - either absent or `json`, except that a received `set` without a `path` can carry any `encoding` that a message's `data` can ([TM9f2a](#TM9f2a)). A string `data` with the `encoding` `json` holds JSON text.
+  - `(MPD2d)` `encoding` string (optional) - when sending, either absent or `json` ([MPD3b](#MPD3b)); a string `data` with the `encoding` `json` holds JSON text. On a received operation, empty unless its `data` could not be decoded ([MPD4](#MPD4)).
 - `(MPD3)` When sending a `MessagePatches` ([RSL15g](#RSL15g), [RTL32f](#RTL32f)), the SDK must encode the `data` of each `MessagePatchDataOperation` as follows, and must not mutate the user-supplied operation:
   - `(MPD3a)` A string is sent unchanged, as a string, and the `encoding` is unchanged.
-  - `(MPD3b)` The `encoding` of each operation supplied by the user is either absent or `json`. If it is neither, or the `data` of the operation is binary and the operation has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40013 and `statusCode` 400.
+  - `(MPD3b)` The `encoding` of each operation supplied by the user is either absent or `json`. If it is neither, or the `data` of the operation is binary and the operation has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
   - `(MPD3c)` Any other value that is not binary, including a number, boolean or `null`, is stringified as JSON, sent as a string (a MessagePack string when using MessagePack), and the `encoding` is set to `json`. Unlike [RSL4c3](#RSL4c3) and [RSL4d3](#RSL4d3), this applies to every JSON value, not only objects and arrays.
   - `(MPD3d)` A `remove` is sent without `data` or `encoding`.
   - `(MPD3e)` Binary `data` is encoded as a binary message payload is ([RSL4c1](#RSL4c1), [RSL4d1](#RSL4d1)): as MessagePack binary when using MessagePack, and when using JSON as a Base64 string with the `encoding` set to `base64`.
@@ -1498,11 +1501,7 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
     - `(MPD3f2)` an `append` whose `data` is neither a string nor binary, or that has an `encoding`.
     - `(MPD3f3)` a `remove` that has an `encoding`, or whose `data` is present and not `null`.
     - `(MPD3f4)` an operation whose `op` is not `set`, `append` or `remove`.
-- `(MPD4)` When decoding a received `Message` ([RSL6](#RSL6), [TM3](#TM3)), the SDK must leave the `data` and `encoding` of each `MessagePatchDataOperation` of its `patches` as they were received, other than decoding binary `data` per [MPD4d](#MPD4d): Ably sends `data` as a string, with an `encoding` that is either absent or `json` ([MPD2d](#MPD2d)), or as binary. In particular:
-  - `(MPD4a)` If the `encoding` is `json`, the SDK must not decode the JSON text: the `data` must be left as a string holding the JSON text, and the `encoding` must be `json`.
-  - `(MPD4b)` A JSON value is left as text so that `Message.applyPatch` may insert it into JSON text without re-serialising it ([TM9f5](#TM9f5)), and so that the user can parse it into the type of the value that it changes.
-  - `(MPD4c)` The SDK must not apply the decryption rules of [RSL5](#RSL5), nor the delta decoding rules of [RTL19](#RTL19) and [RTL20](#RTL20), to the `data` of an operation, and must not use it as the base payload for delta decoding. Other than per [MPD4d](#MPD4d), if the `data` is not a string, or the `encoding` is neither absent nor `json`, the SDK must leave both as they are, and must not fail to decode the `Message`.
-  - `(MPD4d)` Binary `data` is decoded as a binary message payload is: MessagePack binary is left as binary, and when using JSON, a string whose `encoding` ends with `base64` is decoded from Base64 to binary, and `base64` removed from the end of the `encoding`. Only a `set` without a `path` can leave an `encoding` other than `json` once `base64` is removed ([TM9f2a](#TM9f2a)).
+- `(MPD4)` When decoding a received `Message` ([RSL6](#RSL6), [TM3](#TM3)), the SDK must decode the `data` and `encoding` of each `MessagePatchDataOperation` of its `patches` as it decodes the `data` and `encoding` of a message ([RSL6a](#RSL6a), [RSL6b](#RSL6b)), so that the `data` is the value that the publisher of the patch supplied. A `json` encoding must be decoded whatever JSON value it holds, including a number, string, boolean or `null` ([MPD3c](#MPD3c)). The `data` of an operation must not be delta-decoded, nor used as the base payload for delta decoding ([RTL19](#RTL19), [RTL20](#RTL20)).
 
 #### MessagePatchHeaderOperation
 
@@ -2080,6 +2079,8 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
 - `(BGR2)` The attributes of `BatchPresenceSuccessResult` consist of:
   - `(BGR2a)` `channel` string - the name of the channel
   - `(BGR2b)` `presence` `PresenceMessage[]` - an array containing all members present on the channel
+    - `(BGR2b1)` If the `presence` attribute is not received over the wire, as is the case for a channel with no members present, it must be set to an empty array.
+    - `(BGR2b2)` A per-channel result in the [`RSC24`](#RSC24) response must be treated as a `BatchPresenceFailureResult` if and only if it has an `error` attribute, and as a `BatchPresenceSuccessResult` otherwise. In particular, a result without a `presence` attribute is a `BatchPresenceSuccessResult`.
 
 #### BatchPresenceFailureResult
 
@@ -2634,7 +2635,7 @@ Each type, method, and attribute is labelled with the name of one or more clause
       previous: ChannelState // TH2, RTL2a, RTL2b
       reason: ErrorInfo? // TH3
       resumed: Boolean // RTL2f, TH4
-      hasBacklog: Boolean // RTL2i, TH6
+      hasBacklog?: Boolean // RTL2i, TH6
 
     class ChannelOptions: // TB*
       +withCipherKey(key: Binary | String)? -> ChannelOptions // TB3

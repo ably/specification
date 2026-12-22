@@ -1,6 +1,6 @@
 # RealtimeChannel PatchMessage Tests
 
-Spec points: `RTL32`, `RTL32b`, `RTL32b1`, `RTL32d`, `RTL32f`, `RTL32g`, `MPD3`, `MPD3e`, `MPD4`, `MPD4a`, `TM2v`, `TM9`
+Spec points: `RTL32`, `RTL32b`, `RTL32b1`, `RTL32d`, `RTL32f`, `RTL32g`, `MPD3`, `MPD3e`, `MPD4`, `TM2v`, `TM9`
 
 ## Test Type
 Unit test with mocked WebSocket
@@ -228,10 +228,9 @@ CLOSE_CLIENT(client)
 |------|-------------|
 | TM5 | `MESSAGE_PATCH` is action 6 |
 | TM2v | `patches` holds the changes a `MESSAGE_PATCH` makes |
-| MPD4 | The `data` and `encoding` of each operation are left as received |
-| MPD4a | JSON text with the `encoding` `json` is not decoded: the `data` stays as JSON text with `encoding` `json` |
+| MPD4 | The `data` and `encoding` of each operation are decoded as a message's are |
 
-Tests that a `MESSAGE_PATCH` received over realtime is delivered to subscribers with its operations as received, keeping JSON values as text.
+Tests that a `MESSAGE_PATCH` received over realtime is delivered to subscribers with the `data` of its operations decoded as a message's `data` is.
 
 ### Setup
 ```pseudo
@@ -293,11 +292,11 @@ ASSERT msg.version.serial == "version-serial-2"
 ops = msg.patches.data
 ASSERT ops.length == 3
 
-# MPD4a — JSON value stays as JSON text
+# MPD4 — JSON value is decoded
 ASSERT ops[0].op == "set"
 ASSERT ops[0].path == "/a"
-ASSERT ops[0].data == "{\"b\":1}"
-ASSERT ops[0].encoding == "json"
+ASSERT ops[0].data == { "b": 1 }
+ASSERT ops[0].encoding IS null OR ops[0].encoding == ""
 
 # MPD4 — a string without an encoding is left as it is
 ASSERT ops[1].data == "plain"

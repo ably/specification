@@ -341,6 +341,103 @@ ASSERT stored.action == ABSENT
 
 ---
 
+## RTP2h2a - LEAVE during sync for unknown member stores as ABSENT
+
+**Test ID**: `realtime/unit/RTP2h2a/leave-during-sync-unknown-member-1`
+
+**Spec requirement:** If a SYNC is in progress, a LEAVE is stored in the presence map with
+action set to ABSENT whether or not the map already holds a member with a matching memberKey.
+
+### Setup
+```pseudo
+map = PresenceMap()
+```
+
+### Test Steps
+```pseudo
+# Start sync with an empty map
+map.startSync()
+
+# LEAVE during sync for a member the map does not hold
+emitted = map.remove(PresenceMessage(
+  action: LEAVE,
+  clientId: "client-1",
+  connectionId: "conn-1",
+  id: "conn-1:1:0",
+  timestamp: 2000
+))
+```
+
+### Assertions
+```pseudo
+# No LEAVE emitted during sync
+ASSERT emitted IS null
+
+# Member is stored as ABSENT
+stored = map.get("conn-1:client-1")
+ASSERT stored IS NOT null
+ASSERT stored.action == ABSENT
+
+# ABSENT members are not exposed
+ASSERT map.values().length == 0
+```
+
+---
+
+## RTP2h2a - Older PRESENT after LEAVE for unknown member during sync is discarded
+
+**Test ID**: `realtime/unit/RTP2h2a/older-present-after-leave-discarded-2`
+
+**Spec requirement:** Because a LEAVE received during a SYNC is stored as ABSENT even when the
+map does not hold the member (RTP2h2a), an older PRESENT for that member arriving later in the
+same SYNC fails the RTP2a newness check and is discarded. Once the SYNC completes, the ABSENT
+entry is deleted (RTP2h2b) and the member is not present.
+
+### Setup
+```pseudo
+map = PresenceMap()
+```
+
+### Test Steps
+```pseudo
+map.startSync()
+
+# Newer LEAVE arrives first (e.g. via PRESENCE during the sync)
+leave_emitted = map.remove(PresenceMessage(
+  action: LEAVE,
+  clientId: "client-1",
+  connectionId: "conn-1",
+  id: "conn-1:1:0",
+  timestamp: 2000
+))
+
+# Older PRESENT for the same member arrives later in the same sync
+present_emitted = map.put(PresenceMessage(
+  action: PRESENT,
+  clientId: "client-1",
+  connectionId: "conn-1",
+  id: "conn-1:0:0",
+  timestamp: 1000
+))
+
+leave_events = map.endSync()
+```
+
+### Assertions
+```pseudo
+ASSERT leave_emitted IS null
+
+# The older PRESENT was discarded (RTP2a)
+ASSERT present_emitted IS null
+
+# ABSENT entry deleted at end of sync, member not present, no LEAVE synthesized
+ASSERT map.get("conn-1:client-1") IS null
+ASSERT map.values().length == 0
+ASSERT leave_events.length == 0
+```
+
+---
+
 ## RTP2h2b - ABSENT members deleted on endSync
 
 **Test ID**: `realtime/unit/RTP2h2b/absent-deleted-on-endsync-0`
