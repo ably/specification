@@ -237,7 +237,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | RTL28 | GetMessage function | Yes — `realtime/unit/channels/channel_get_message.md` (proxies to RSL11 tests), `realtime/integration/mutable_messages_test.md` |
 | RTL31 | GetMessageVersions function | Yes — `realtime/unit/channels/channel_message_versions.md` (proxies to RSL14 tests), `realtime/integration/mutable_messages_test.md` |
 | RTL32 | UpdateMessage/DeleteMessage/AppendMessage/PatchMessage (RTL32a–RTL32g) | Yes — `realtime/unit/channels/channel_update_delete_message.md`, `realtime/unit/channels/channel_patch_message.md`, `realtime/integration/mutable_messages_test.md` |
-| RTL34 | NewMessageStream function (RTL34a–RTL34e) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
+| RTL34 | NewMessageStream function (RTL34a–RTL34f) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
 | RTL35 | AdoptMessageStream function (RTL35a–RTL35e) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
 
 ### RealtimePresence
@@ -276,7 +276,7 @@ This matrix lists all spec items from the [Ably features spec](../../specificati
 | RTMS1–RTMS2 | Overview and Ably's handling of `version.sequence` | Information only; `realtime/integration/message_stream_test.md` checks Ably's handling (RTMS2b–RTMS2d) |
 | RTMS3 | Attributes (`serial`, `message`) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
 | RTMS4–RTMS5 | Internal state and writes | Yes — `realtime/unit/channels/message_stream.md` (through the behaviour they define) |
-| RTMS6–RTMS10 | append/update/patch/delete (RTMS6a–RTMS10c) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
+| RTMS6–RTMS10 | append/update/patch/delete (RTMS6a–RTMS10b) | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` |
 | RTMS11–RTMS15 | Sending, outcomes, repair, stopping, confirmation | Yes — `realtime/unit/channels/message_stream.md`, `realtime/integration/message_stream_test.md` (RTMS11, RTMS12f, RTMS13) |
 | RTMS16–RTMS18 | flush/close/abort | Yes — `realtime/unit/channels/message_stream.md` |
 

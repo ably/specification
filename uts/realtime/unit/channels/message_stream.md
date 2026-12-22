@@ -1,6 +1,6 @@
 # MessageStream Tests
 
-Spec points: `RTL34`, `RTL34b`, `RTL34c`, `RTL34d`, `RTL34e`, `RTL35`, `RTL35a`, `RTL35b`, `RTL35c`, `RTL35d`, `RTL35e`, `TM2s6`, `RTMS3`–`RTMS18`
+Spec points: `RTL34`, `RTL34b`, `RTL34c`, `RTL34d`, `RTL34e`, `RTL34f`, `RTL35`, `RTL35a`, `RTL35b`, `RTL35c`, `RTL35d`, `RTL35e`, `TM2s6`, `RTMS3`–`RTMS18`
 
 ## Test Type
 Unit test with mocked WebSocket
@@ -208,6 +208,27 @@ CLOSE_CLIENT(client)
 
 ---
 
+## RTL34f — newMessageStream refuses an ephemeral message, without publishing
+
+**Test ID**: `realtime/unit/RTL34f/ephemeral-refused-0`
+
+**Spec requirement:** RTL34f — If the `extras` of the `Message` has an `ephemeral` member whose value is `true`, `newMessageStream` must not publish, and must fail with `code` 40000 and `statusCode` 400.
+
+### Test Steps and Assertions
+```pseudo
+{ client, channel, captured } = AWAIT setup_stream_channel()
+
+AWAIT channel.newMessageStream(Message(name: "ai", data: "The", extras: { "ephemeral": true })) FAILS WITH error
+ASSERT error.code == 40000
+ASSERT error.statusCode == 400
+
+process_pending_events()
+ASSERT captured.length == 0
+CLOSE_CLIENT(client)
+```
+
+---
+
 ## RTL35a, RTL35e — adoptMessageStream carries on from a message, without a request
 
 **Test ID**: `realtime/unit/RTL35e/adopt-carries-on-0`
@@ -324,7 +345,7 @@ CLOSE_CLIENT(client)
 | Spec | Requirement |
 |------|-------------|
 | RTMS6a | Write methods return without waiting for the outcome of any write, and return no value |
-| RTMS11a | Each write that is not ephemeral is numbered one more than the last sent |
+| RTMS11a | Each write is numbered one more than the last sent |
 | RTMS11b | Each write is sent with the stream's `serial` and the write's `action` |
 | RTMS12c | A success confirms writes up to the write's index |
 | RTMS17e | `close` resolves once every write is confirmed |
@@ -387,7 +408,7 @@ CLOSE_CLIENT(client)
 | Spec | Requirement |
 |------|-------------|
 | RTMS6e | A write made while a repair is needed is held, not sent |
-| RTMS12e | A failure of a write that is not ephemeral sets _repairNeeded_, and takes _storedSequence_ from a 40901 |
+| RTMS12e | A failure sets _repairNeeded_, and takes _storedSequence_ from a 40901 |
 | RTMS12g | The repair starts once no write is pending |
 | RTMS13b2 | The attempt carries the held writes, which are not sent |
 | RTMS13b3 | The attempt is numbered one more than _storedSequence_ |
@@ -825,69 +846,47 @@ ASSERT write_error.statusCode == error.statusCode
 
 ---
 
-## RTMS5d, RTMS11a, RTMS12d, RTMS13b2 — an ephemeral write has no sequence and is left out of a repair
+## RTMS6b4 — an ephemeral write is refused
 
-**Test ID**: `realtime/unit/RTMS5d/ephemeral-no-sequence-0`
+**Test ID**: `realtime/unit/RTMS6b4/ephemeral-refused-0`
 
 | Spec | Requirement |
 |------|-------------|
-| RTMS5d | A write is ephemeral if `extras.ephemeral` is `true` |
-| RTMS11a | An ephemeral write has no sequence, and does not advance _lastSentSequence_ |
-| RTMS7b | An ephemeral append does not change the _content_ |
+| RTMS6b4 | A write whose `extras.ephemeral` is `true` fails with `code` 40000 and `statusCode` 400 |
+| RTMS6c | A refused write does not change the state of the stream, and sends nothing |
+
+Tests that each write method refuses an ephemeral `Message`, and that the refused writes leave the _content_ unchanged, use no sequence number, and, for `delete`, leave the stream open.
 
 ### Test Steps and Assertions
 ```pseudo
-{ client, channel, writes, wire, sequence_of, ack, nack, await_writes } = AWAIT setup_stream_channel()
-stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The"))
+{ client, channel, writes, sequence_of, await_writes } = AWAIT setup_stream_channel()
+data = { "text": "The" }
+stream = AWAIT channel.newMessageStream(Message(name: "ai", data: data))
+ephemeral = { "ephemeral": true }
 
-stream.append(Message(data: " (thinking)", extras: { "ephemeral": true }))
-stream.append(Message(data: " cat"))
-await_writes(2)
-ASSERT sequence_of(0) IS null
-ASSERT sequence_of(1) == 1
+writes_to_try = [
+  () => stream.append(Message(name: "other", extras: ephemeral)),
+  () => stream.update(Message(data: "other", extras: ephemeral)),
+  () => stream.patch(Message(
+    patches: MessagePatches(data: [MessagePatchDataOperation(op: "append", path: "/text", data: " cat")]),
+    extras: ephemeral
+  )),
+  () => stream.delete(Message(extras: ephemeral))
+]
+FOR EACH write IN writes_to_try:
+  write() FAILS WITH error
+  ASSERT error.code == 40000
+  ASSERT error.statusCode == 400
 
-ack(writes()[0])
-nack(writes()[1], RATE_LIMITED)
-await_writes(3)
-ASSERT sequence_of(2) == 2
-ASSERT wire(2)["data"] == "The cat"
-ASSERT wire(2)["extras"] IS null
-
-nack(writes()[2], sequence_error(0))
-await_writes(4)
-ASSERT sequence_of(3) == 1
-
-closing = stream.close()
-ack(writes()[3])
-AWAIT closing
-CLOSE_CLIENT(client)
-```
-
----
-
-## RTMS12d — a failed ephemeral write is not repaired
-
-**Test ID**: `realtime/unit/RTMS12d/ephemeral-failure-no-repair-0`
-
-**Spec requirement:** RTMS12d — On a failure of an ephemeral write, the SDK must confirm writes up to its index if _repairNeeded_ is `false`, and the failure must not cause a repair.
-
-### Test Steps and Assertions
-```pseudo
-{ client, channel, writes, ack, nack, await_writes } = AWAIT setup_stream_channel()
-stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The"))
-
-stream.append(Message(data: " cat"))
-stream.append(Message(data: "…", extras: { "ephemeral": true }))
-flushing = stream.flush()
-await_writes(2)
-ack(writes()[0])
-nack(writes()[1], RATE_LIMITED)
-
-AWAIT flushing
 process_pending_events()
-ASSERT writes().length == 2
-ASSERT stream.message.data == "The cat"
-ASSERT stream.message.version.sequence == 1
+ASSERT writes().length == 0
+ASSERT stream.message.name == "ai"
+ASSERT stream.message.data == data
+ASSERT stream.message.extras IS null
+
+stream.update(Message(name: "ai-2"))
+await_writes(1)
+ASSERT sequence_of(0) == 1
 CLOSE_CLIENT(client)
 ```
 
@@ -902,7 +901,7 @@ CLOSE_CLIENT(client)
 | RTMS11d | A write whose `data` the SDK cannot encode fails |
 | RTMS12a | Outcomes are processed in the order in which the writes were sent |
 
-Tests that an ephemeral write that fails before it is sent, because its `data` cannot be encoded, does not confirm the earlier write that is still in flight, and that a failure of that earlier write is repaired. The test needs `data` that the SDK accepts in a `Message` but cannot encode, such as a number in ably-js, which the harness function `unencodable_data()` returns; an SDK whose `Message` type cannot hold such `data` may skip this test.
+Tests that a write that fails before it is sent, because its `data` cannot be encoded, does not cause a repair until the outcome of the earlier write that is still in flight is known: a write made in between is sent, not held. The test needs `data` that the SDK accepts in a `Message` but cannot encode, such as a number in ably-js, which the harness function `unencodable_data()` returns; an SDK whose `Message` type cannot hold such `data` may skip this test.
 
 ### Test Steps and Assertions
 ```pseudo
@@ -910,26 +909,33 @@ Tests that an ephemeral write that fails before it is sent, because its `data` c
 stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The"))
 
 stream.append(Message(data: " cat"))
-stream.append(Message(data: unencodable_data(), extras: { "ephemeral": true }))
-flushing = stream.flush()
+stream.update(Message(data: unencodable_data()))   # numbered 2, but never sent
 await_writes(1)
 process_pending_events()
-
 ASSERT writes().length == 1
+
+# The failure of the update has not been processed, so this is sent rather than held
+stream.update(Message(data: "The dog"))
+flushing = stream.flush()
+await_writes(2)
+ASSERT sequence_of(1) == 3
+
+ack(writes()[0])
+process_pending_events()
+# The failure has now been processed, but the last update is still in flight
+ASSERT writes().length == 2
 ASSERT flushing IS NOT complete
 
-nack(writes()[0], RATE_LIMITED)
-await_writes(2)
-ASSERT wire(1)["action"] == 1
-ASSERT sequence_of(1) == 2
-ASSERT wire(1)["data"] == "The cat"
-
-nack(writes()[1], sequence_error(0))
+nack(writes()[1], sequence_error(1))
 await_writes(3)
+ASSERT wire(2)["action"] == 1
+ASSERT sequence_of(2) == 2
+ASSERT wire(2)["data"] == "The dog"
+
 ack(writes()[2])
 AWAIT flushing
-ASSERT stream.message.data == "The cat"
-ASSERT stream.message.version.sequence == 1
+ASSERT stream.message.data == "The dog"
+ASSERT stream.message.version.sequence == 2
 CLOSE_CLIENT(client)
 ```
 
@@ -980,7 +986,6 @@ CLOSE_CLIENT(client)
 | RTMS3b | `message` holds the `serial`, the _content_, and `version.sequence` equal to _storedSequence_ |
 | RTMS7c, RTMS7d | An append concatenates `data` and replaces non-null `name` and `extras` |
 | RTMS8b | An update replaces non-null `name`, `data` and `extras`, and leaves the others |
-| RTMS7b | An ephemeral write does not change the _content_ |
 
 ### Test Steps and Assertions
 ```pseudo
@@ -989,11 +994,10 @@ stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The"))
 
 stream.append(Message(data: " cat", extras: { "headers": { "step": "1" } }))
 stream.append(Message(data: " sat"))
-stream.append(Message(data: "…", extras: { "ephemeral": true }))
 stream.update(Message(name: "ai-2"))
 flushing = stream.flush()
-await_writes(4)
-FOR i IN [0, 1, 2, 3]:
+await_writes(3)
+FOR i IN [0, 1, 2]:
   ack(writes()[i])
 AWAIT flushing
 
@@ -1404,13 +1408,40 @@ CLOSE_CLIENT(client)
 
 ---
 
+## RTMS18d — abort sends its message as a delete once the stream has deleted its message
+
+**Test ID**: `realtime/unit/RTMS18d/abort-after-delete-2`
+
+**Spec requirement:** RTMS18d — If _deleted_ is `true`, the SDK must send the `Message` as `RealtimeChannel#deleteMessage` does, with no `sequence`.
+
+Tests that the message is not sent as an update, which would make the deleted message no longer deleted.
+
+### Test Steps and Assertions
+```pseudo
+{ client, channel, writes, wire, sequence_of, await_writes } = AWAIT setup_stream_channel()
+stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The"))
+
+stream.delete()
+await_writes(1)
+stream.abort(Message(extras: { "headers": { "status": "abort" } }))
+await_writes(2)
+
+ASSERT wire(1)["action"] == 2
+ASSERT wire(1)["serial"] == MESSAGE_SERIAL
+ASSERT wire(1)["extras"] == { "headers": { "status": "abort" } }
+ASSERT sequence_of(1) IS null
+CLOSE_CLIENT(client)
+```
+
+---
+
 ## RTMS10b, RTMS13b4 — delete ends the stream, and a repair is sent as a delete with the full content
 
 **Test ID**: `realtime/unit/RTMS10b/delete-ends-stream-0`
 
 | Spec | Requirement |
 |------|-------------|
-| RTMS10b | A delete that is not ephemeral sets _deleted_, and keeps the _content_ |
+| RTMS10b | A delete sets _deleted_, and keeps the _content_ |
 | RTMS6b2 | Once _deleted_, a write fails with `code` 40036 |
 | RTMS13b4 | Once _deleted_, a repair attempt is a `MESSAGE_DELETE` with the full _content_ |
 
@@ -1450,7 +1481,7 @@ CLOSE_CLIENT(client)
 
 | Spec | Requirement |
 |------|-------------|
-| RTMS9c | A patch that is not ephemeral is applied to the _content_ as `Message.applyPatch` applies it |
+| RTMS9c | A patch is applied to the _content_ as `Message.applyPatch` applies it |
 | RTMS11b | A patch is sent as a `MESSAGE_PATCH`, with its operation and sequence in `version`, and its `patches` encoded per MPD3 |
 | TM9c | Applying the patch does not change the `data` passed to `newMessageStream` |
 
@@ -1547,7 +1578,7 @@ CLOSE_CLIENT(client)
 
 **Test ID**: `realtime/unit/RTMS9c/patch-cannot-apply-2`
 
-**Spec requirement:** RTMS9c — If `Message.applyPatch` would fail per TM9e, `patch` must fail with `code` 40013 and `statusCode` 400.
+**Spec requirement:** RTMS9c — If `Message.applyPatch` would fail per TM9e, `patch` must fail with `code` 40038 and `statusCode` 400.
 
 Tests a patch whose path does not exist, one that appends to an object, one that removes a header that is not set, and one whose second operation fails, so that its first is not applied either. Each leaves the _content_ unchanged, and uses no sequence number.
 
@@ -1567,7 +1598,7 @@ stream = AWAIT channel.newMessageStream(Message(name: "ai", data: { "content": [
 
 FOR EACH test_case IN test_cases:
   stream.patch(Message(patches: test_case.patches)) FAILS WITH error
-  ASSERT error.code == 40013
+  ASSERT error.code == 40038
   ASSERT error.statusCode == 400
 
 process_pending_events()
@@ -1582,25 +1613,50 @@ CLOSE_CLIENT(client)
 
 ---
 
-## RTMS9b — a patch that cannot be sent is refused, even if ephemeral
+## RTMS9c — an operation whose data is JSON text is applied as the value it represents
+
+**Test ID**: `realtime/unit/RTMS9c/patch-json-text-3`
+
+| Spec | Requirement |
+|------|-------------|
+| RTMS9c | Each operation is encoded per MPD3 and decoded per MPD4 before it is applied to the _content_ |
+| MPD3a | JSON text supplied with the `encoding` `json` is sent unchanged |
+
+### Test Steps and Assertions
+```pseudo
+{ client, channel, wire, await_writes } = AWAIT setup_stream_channel()
+stream = AWAIT channel.newMessageStream(Message(name: "ai", data: { "a": 0 }))
+
+stream.patch(Message(patches: MessagePatches(data: [
+  MessagePatchDataOperation(op: "set", path: "/a", data: "{\"b\":1}", encoding: "json")
+])))
+await_writes(1)
+
+ASSERT wire(0)["patches"]["data"] == [{ "op": "set", "path": "/a", "data": "{\"b\":1}", "encoding": "json" }]
+ASSERT stream.message.data == { "a": { "b": 1 } }
+CLOSE_CLIENT(client)
+```
+
+---
+
+## RTMS9b — a patch that cannot be sent is refused
 
 **Test ID**: `realtime/unit/RTMS9b/patch-cannot-send-0`
 
-**Spec requirement:** RTMS9b — If `patchMessage` would not send the `patches` per MPD3b or MPD3f, `patch` must fail with `code` 40013 and `statusCode` 400, whether or not the write is ephemeral.
+**Spec requirement:** RTMS9b — If `patchMessage` would refuse to send the `patches` per MPD3b or MPD3f, `patch` must fail with the `code` and `statusCode` that the clause specifies.
 
 ### Test Cases
 
-| ID | Operation | `extras` |
-|----|-----------|----------|
-| 1 | `MessagePatchDataOperation(op: "set", path: "/count", data: "1", encoding: "base64")` | absent |
-| 2 | `MessagePatchDataOperation(op: "set", path: "/count", data: base64_decode("AQ=="))` | absent |
-| 3 | `MessagePatchDataOperation(op: "set", path: "/count", data: "1", encoding: "base64")` | `{ "ephemeral": true }` |
-| 4 | `MessagePatchDataOperation(op: "set", path: "/count")` | absent |
-| 5 | `MessagePatchDataOperation(op: "append", path: "/text", data: 1)` | absent |
-| 6 | `MessagePatchDataOperation(op: "remove", path: "/count", data: "1")` | absent |
-| 7 | `MessagePatchDataOperation(op: "move", path: "/count", data: "/total")` | `{ "ephemeral": true }` |
+| ID | Spec | Operation | Expected `code` |
+|----|------|-----------|-----------------|
+| 1 | MPD3b | `MessagePatchDataOperation(op: "set", path: "/count", data: "1", encoding: "base64")` | 40000 |
+| 2 | MPD3b | `MessagePatchDataOperation(op: "set", path: "/count", data: base64_decode("AQ=="))` | 40000 |
+| 3 | MPD3f1 | `MessagePatchDataOperation(op: "set", path: "/count")` | 40013 |
+| 4 | MPD3f2 | `MessagePatchDataOperation(op: "append", path: "/text", data: 1)` | 40013 |
+| 5 | MPD3f3 | `MessagePatchDataOperation(op: "remove", path: "/count", data: "1")` | 40013 |
+| 6 | MPD3f4 | `MessagePatchDataOperation(op: "move", path: "/count", data: "/total")` | 40013 |
 
-Rows 4–7 are the cases of MPD3f. Row 5 is not applicable to an SDK whose `MessagePatchDataOperation` cannot hold a number in the `data` of an `append`, and row 7 to one whose `op` cannot hold an unknown value.
+Row 4 is not applicable to an SDK whose `MessagePatchDataOperation` cannot hold a number in the `data` of an `append`, and row 6 to one whose `op` cannot hold an unknown value.
 
 ### Test Steps and Assertions
 ```pseudo
@@ -1608,11 +1664,8 @@ Rows 4–7 are the cases of MPD3f. Row 5 is not applicable to an SDK whose `Mess
 stream = AWAIT channel.newMessageStream(Message(name: "ai", data: { "content": [] }))
 
 FOR EACH test_case IN test_cases:
-  stream.patch(Message(
-    patches: MessagePatches(data: [test_case.operation]),
-    extras: test_case.extras
-  )) FAILS WITH error
-  ASSERT error.code == 40013
+  stream.patch(Message(patches: MessagePatches(data: [test_case.operation]))) FAILS WITH error
+  ASSERT error.code == test_case.expected_code
   ASSERT error.statusCode == 400
 
 process_pending_events()
@@ -1623,41 +1676,44 @@ CLOSE_CLIENT(client)
 
 ---
 
-## RTMS9e — an ephemeral patch is sent without a sequence, and not applied to the content
+## RTMS4a, RTMS13c — a repair keeps the encoding of the data
 
-**Test ID**: `realtime/unit/RTMS9e/ephemeral-patch-0`
+**Test ID**: `realtime/unit/RTMS4a/repair-keeps-encoding-0`
 
 | Spec | Requirement |
 |------|-------------|
-| RTMS9e | An ephemeral patch does not change the _content_ |
-| RTMS11a | An ephemeral write has no sequence |
+| RTL35e | The _content_ takes the `encoding` of the adopted message |
+| RTMS7e | An append without `data` leaves the `encoding` of the _content_ unchanged |
+| RTMS8b | An update that sets the `data` also sets the `encoding`, to absent if the `Message` has none |
+| RTMS13c | An attempt has the `data` and `encoding` of the _content_ |
 
-Tests that an ephemeral patch whose path does not exist in the _content_ is sent, since it is not applied to it.
+An SDK whose `Message` cannot be constructed with an `encoding` may skip this test.
+
+### Test Cases
+
+| ID | Write | Repair `data` | Repair `encoding` |
+|----|-------|---------------|-------------------|
+| 1 | `append(Message(name: "ai-2"))` | `"{\"a\":1}"` | `"json"` |
+| 2 | `update(Message(data: "plain"))` | `"plain"` | absent |
 
 ### Test Steps and Assertions
 ```pseudo
-{ client, channel, writes, wire, sequence_of, ack, await_writes } = AWAIT setup_stream_channel()
-stream = AWAIT channel.newMessageStream(Message(name: "ai", data: { "content": [{ "type": "text", "text": "The" }] }))
+FOR EACH test_case IN test_cases:
+  { client, channel, writes, wire, nack, await_writes } = AWAIT setup_stream_channel()
+  stream = channel.adoptMessageStream(Message(serial: MESSAGE_SERIAL, data: "{\"a\":1}", encoding: "json"))
 
-stream.patch(Message(
-  patches: MessagePatches(data: [MessagePatchDataOperation(op: "set", path: "/thinking/text", data: "…")]),
-  extras: { "ephemeral": true }
-))
-stream.patch(Message(patches: MessagePatches(data: [
-  MessagePatchDataOperation(op: "append", path: "/content/0/text", data: " cat")
-])))
-flushing = stream.flush()
-await_writes(2)
+  test_case.write(stream)
+  await_writes(1)
+  nack(writes()[0], RATE_LIMITED)
+  await_writes(2)
 
-ASSERT wire(0)["action"] == 6
-ASSERT sequence_of(0) IS null
-ASSERT sequence_of(1) == 1
-
-ack(writes()[0])
-ack(writes()[1])
-AWAIT flushing
-ASSERT stream.message.data == { "content": [{ "type": "text", "text": "The cat" }] }
-CLOSE_CLIENT(client)
+  ASSERT wire(1)["action"] == 1
+  ASSERT wire(1)["data"] == test_case.repair_data
+  IF test_case.repair_encoding IS absent:
+    ASSERT "encoding" NOT IN wire(1)
+  ELSE:
+    ASSERT wire(1)["encoding"] == test_case.repair_encoding
+  CLOSE_CLIENT(client)
 ```
 
 ---
