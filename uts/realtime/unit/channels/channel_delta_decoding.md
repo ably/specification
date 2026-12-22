@@ -1,6 +1,6 @@
 # Channel Delta Decoding Tests
 
-Spec points: `RTL18`, `RTL18a`, `RTL18b`, `RTL18c`, `RTL19`, `RTL19a`, `RTL19b`, `RTL19c`, `RTL20`, `RTL21`, `PC3`, `PC3a`
+Spec points: `RTL18`, `RTL18a`, `RTL18b`, `RTL18c`, `RTL19`, `RTL19a`, `RTL19b`, `RTL19c`, `RTL19d`, `RTL20`, `RTL21`, `PC3`, `PC3a`
 
 ## Test Type
 Unit test with mocked WebSocket
@@ -527,11 +527,227 @@ CLOSE_CLIENT(client)
 
 ---
 
+## RTL19d - Data outside a MESSAGE ProtocolMessage does not affect the base payload
+
+**Test ID**: `realtime/unit/RTL19d/non-message-not-base-0`
+
+**Spec requirement:** The stored base payload, and the `id` stored with it, must only be updated when processing a `Message` that was received in a `ProtocolMessage` with an `action` of `MESSAGE`, and whose own `action` is `MESSAGE_CREATE`. Processing anything else received on the channel must leave both unchanged.
+
+Tests that a delta still decodes against the preceding message when other
+kinds of ProtocolMessage carrying `data` (here, `PRESENCE` and `ANNOTATION`) are
+received in between.
+
+### Setup
+```pseudo
+channel_name = "test-RTL19d-${random_id()}"
+encoder = MockVCDiffEncoder()
+decoder = MockVCDiffDecoder()
+
+received_messages = []
+attach_count = 0
+
+mock_ws = MockWebSocket(
+  onConnectionAttempt: (conn) => conn.respond_with_success(CONNECTED_MESSAGE),
+  onMessageFromClient: (msg) => {
+    IF msg.action == ATTACH:
+      attach_count++
+      mock_ws.send_to_client(ProtocolMessage(
+        action: ATTACHED,
+        channel: channel_name
+      ))
+  }
+)
+install_mock(mock_ws)
+
+client = Realtime(options: ClientOptions(
+  key: "appId.keyId:keySecret",
+  autoConnect: false,
+  plugins: { vcdiff: decoder }
+))
+channel = client.channels.get(channel_name)
+channel.subscribe((msg) => received_messages.append(msg))
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.connected
+AWAIT channel.attach()
+
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-1",
+  messages: [
+    { id: "msg-1:0", action: 0, data: "base payload", encoding: null }
+  ]
+))
+
+mock_ws.send_to_client(ProtocolMessage(
+  action: PRESENCE,
+  channel: channel_name,
+  id: "presence-1",
+  presence: [
+    { action: 2, clientId: "user-1", connectionId: "conn-1", data: "presence payload" }
+  ]
+))
+
+mock_ws.send_to_client(ProtocolMessage(
+  action: ANNOTATION,
+  channel: channel_name,
+  id: "annotation-1",
+  annotations: [
+    {
+      action: 0,
+      type: "com.example.reaction",
+      name: "like",
+      clientId: "user-1",
+      serial: "ann-serial-1",
+      messageSerial: "msg-serial-1",
+      data: "annotation payload"
+    }
+  ]
+))
+
+# Delta generated from msg-1, not from anything received since
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-2",
+  messages: [
+    {
+      id: "msg-2:0",
+      action: 0,
+      data: encoder.encode("base payload", "new payload"),
+      encoding: "vcdiff",
+      extras: { delta: { from: "msg-1:0", format: "vcdiff" } }
+    }
+  ]
+))
+
+AWAIT received_messages CONTAINS message WHERE message.id == "msg-2:0"
+```
+
+### Assertions
+```pseudo
+delta_message = FIND received_messages WHERE id == "msg-2:0"
+ASSERT delta_message.data == "new payload"
+
+# No RTL18 recovery was triggered
+ASSERT attach_count == 1
+CLOSE_CLIENT(client)
+```
+
+---
+
+## RTL19d - Messages other than MESSAGE_CREATE do not affect the base payload
+
+**Test ID**: `realtime/unit/RTL19d/non-create-not-base-1`
+
+**Spec requirement:** The stored base payload, and the `id` stored with it, must only be updated when processing a `Message` that was received in a `ProtocolMessage` with an `action` of `MESSAGE`, and whose own `action` is `MESSAGE_CREATE`. Processing anything else received on the channel must leave both unchanged.
+
+Tests that a delta still decodes against the preceding message when
+messages with other actions are received in between.
+
+### Setup
+```pseudo
+channel_name = "test-RTL19d-action-${random_id()}"
+encoder = MockVCDiffEncoder()
+decoder = MockVCDiffDecoder()
+
+received_messages = []
+attach_count = 0
+
+mock_ws = MockWebSocket(
+  onConnectionAttempt: (conn) => conn.respond_with_success(CONNECTED_MESSAGE),
+  onMessageFromClient: (msg) => {
+    IF msg.action == ATTACH:
+      attach_count++
+      mock_ws.send_to_client(ProtocolMessage(
+        action: ATTACHED,
+        channel: channel_name
+      ))
+  }
+)
+install_mock(mock_ws)
+
+client = Realtime(options: ClientOptions(
+  key: "appId.keyId:keySecret",
+  autoConnect: false,
+  plugins: { vcdiff: decoder }
+))
+channel = client.channels.get(channel_name)
+channel.subscribe((msg) => received_messages.append(msg))
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.connected
+AWAIT channel.attach()
+
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-1",
+  messages: [
+    { id: "msg-1:0", action: 0, data: "base payload", encoding: null }
+  ]
+))
+
+# MESSAGE_UPDATE, MESSAGE_DELETE, META, MESSAGE_SUMMARY, MESSAGE_APPEND, MESSAGE_PATCH
+FOR action IN [1, 2, 3, 4, 5, 6]:
+  mock_ws.send_to_client(ProtocolMessage(
+    action: MESSAGE,
+    channel: channel_name,
+    id: "other-${action}",
+    messages: [
+      {
+        id: "other-${action}:0",
+        action: action,
+        serial: "msg-serial-0",
+        data: "other payload ${action}",
+        encoding: null
+      }
+    ]
+  ))
+
+# Delta generated from msg-1, not from anything received since
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-2",
+  messages: [
+    {
+      id: "msg-2:0",
+      action: 0,
+      data: encoder.encode("base payload", "new payload"),
+      encoding: "vcdiff",
+      extras: { delta: { from: "msg-1:0", format: "vcdiff" } }
+    }
+  ]
+))
+
+AWAIT received_messages CONTAINS message WHERE message.id == "msg-2:0"
+```
+
+### Assertions
+```pseudo
+delta_message = FIND received_messages WHERE id == "msg-2:0"
+ASSERT delta_message.data == "new payload"
+
+# No RTL18 recovery was triggered
+ASSERT attach_count == 1
+CLOSE_CLIENT(client)
+```
+
+---
+
 ## RTL20 - Delta with mismatched base message ID triggers recovery
 
 **Test ID**: `realtime/unit/RTL20/mismatched-id-triggers-recovery-0`
 
-**Spec requirement:** The `id` of the last received message on each channel must be stored along with the base payload. When processing a delta message, the stored last message `id` must be compared against the delta reference `id` in `Message.extras.delta.from`. If the delta reference `id` does not equal the stored `id`, the message decoding must fail and the recovery procedure from RTL18 must be executed.
+**Spec requirement:** The `id` of the message that the stored base payload was derived from must be stored along with the base payload. When processing a delta message, the stored last message `id` must be compared against the delta reference `id` in `Message.extras.delta.from`. If the delta reference `id` does not equal the stored `id`, the message decoding must fail and the recovery procedure from RTL18 must be executed.
 
 Tests that when a delta message references a message ID that doesn't match the
 stored last message ID, the client initiates decode failure recovery.
@@ -640,7 +856,7 @@ CLOSE_CLIENT(client)
 
 **Test ID**: `realtime/unit/RTL20/last-id-updated-on-decode-1`
 
-**Spec requirement:** The `id` of the last received message on each channel must be stored along with the base payload.
+**Spec requirement:** The `id` of the message that the stored base payload was derived from must be stored along with the base payload.
 
 Tests that the stored last message ID is updated to the ID of the last message
 in a ProtocolMessage after successful decoding, and is used correctly for the
@@ -1162,6 +1378,126 @@ ASSERT channel.state == ChannelState.attached
 # (the failed delta msg-2 was discarded per RTL18b)
 ASSERT received_messages[0].data == "original base"
 ASSERT received_messages[1].data == "fresh after recovery"
+CLOSE_CLIENT(client)
+```
+
+---
+
+## RTL18c - Recovery resumes from the last channelSerial before the failed message
+
+**Test ID**: `realtime/unit/RTL18c/resumes-from-last-serial-1`
+
+**Spec requirement:** The `ATTACH` must have its `channelSerial` set to the most recent `channelSerial` received on the channel (considering only those which would be stored per RTL15b) before the `ProtocolMessage` containing the message for which decoding failed.
+
+Tests that recovery attaches with the last `channelSerial` received before the failed
+message, even if that was not on a `MESSAGE`, and even if a `ProtocolMessage` without a
+`channelSerial` was received since.
+
+### Setup
+```pseudo
+channel_name = "test-RTL18c-serial-${random_id()}"
+
+attach_messages = []
+received_messages = []
+
+mock_ws = MockWebSocket(
+  onConnectionAttempt: (conn) => conn.respond_with_success(CONNECTED_MESSAGE),
+  onMessageFromClient: (msg) => {
+    IF msg.action == ATTACH:
+      attach_messages.append(msg)
+      mock_ws.send_to_client(ProtocolMessage(
+        action: ATTACHED,
+        channel: channel_name
+      ))
+  }
+)
+install_mock(mock_ws)
+
+# Use a decoder that always fails
+failing_decoder = FailingMockVCDiffDecoder()
+
+client = Realtime(options: ClientOptions(
+  key: "appId.keyId:keySecret",
+  autoConnect: false,
+  plugins: { vcdiff: failing_decoder }
+))
+channel = client.channels.get(channel_name)
+channel.subscribe((msg) => received_messages.append(msg))
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.connected
+AWAIT channel.attach()
+
+# Establish base with a non-delta message first
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-1:0",
+  channelSerial: "serial-100",
+  messages: [
+    {
+      id: "msg-1:0",
+      data: "base payload",
+      encoding: null
+    }
+  ]
+))
+
+AWAIT length(received_messages) == 1
+
+# Updates the channelSerial, but not the base payload
+mock_ws.send_to_client(ProtocolMessage(
+  action: PRESENCE,
+  channel: channel_name,
+  id: "presence-1",
+  channelSerial: "serial-150",
+  presence: [
+    { action: 2, clientId: "user-1", connectionId: "conn-1", data: "presence payload" }
+  ]
+))
+
+# Inband occupancy: a META message, in a ProtocolMessage with no channelSerial
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "meta-1",
+  messages: [
+    { action: 3, name: "[meta]occupancy", data: "meta payload", encoding: null }
+  ]
+))
+
+AWAIT length(received_messages) == 2
+
+initial_attach_count = length(attach_messages)
+
+# Send a delta message — the failing decoder will throw during decode
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-2:0",
+  channelSerial: "serial-200",
+  messages: [
+    {
+      id: "msg-2:0",
+      data: "fake-delta-payload",
+      encoding: "vcdiff",
+      extras: { delta: { from: "msg-1:0", format: "vcdiff" } }
+    }
+  ]
+))
+
+# RTL18c: channel transitions to ATTACHING for recovery
+AWAIT_STATE channel.state == ChannelState.attaching
+```
+
+### Assertions
+```pseudo
+ASSERT length(attach_messages) == initial_attach_count + 1
+recovery_attach = attach_messages[length(attach_messages) - 1]
+ASSERT recovery_attach.channelSerial == "serial-150"
 CLOSE_CLIENT(client)
 ```
 
