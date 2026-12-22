@@ -1,6 +1,6 @@
 # Channel Delta Decoding Tests
 
-Spec points: `RTL18`, `RTL18a`, `RTL18b`, `RTL18c`, `RTL19`, `RTL19a`, `RTL19b`, `RTL19c`, `RTL20`, `RTL21`, `PC3`, `PC3a`
+Spec points: `RTL18`, `RTL18a`, `RTL18b`, `RTL18c`, `RTL19`, `RTL19a`, `RTL19b`, `RTL19c`, `RTL19d`, `RTL20`, `RTL21`, `PC3`, `PC3a`
 
 ## Test Type
 Unit test with mocked WebSocket
@@ -527,11 +527,219 @@ CLOSE_CLIENT(client)
 
 ---
 
+## RTL19d - Data outside a MESSAGE ProtocolMessage does not affect the base payload
+
+**Test ID**: `realtime/unit/RTL19d/non-message-not-base-0`
+
+**Spec requirement:** The stored base payload, and the `id` stored with it, must only be updated when processing a `Message` that was received in a `ProtocolMessage` with an `action` of `MESSAGE`, and whose own `action` is not `META`. Processing anything else received on the channel must leave both unchanged.
+
+Tests that a delta still decodes against the preceding message when other
+kinds of ProtocolMessage carrying `data` (here, `PRESENCE` and `ANNOTATION`) are
+received in between.
+
+### Setup
+```pseudo
+channel_name = "test-RTL19d-${random_id()}"
+encoder = MockVCDiffEncoder()
+decoder = MockVCDiffDecoder()
+
+received_messages = []
+attach_count = 0
+
+mock_ws = MockWebSocket(
+  onConnectionAttempt: (conn) => conn.respond_with_success(CONNECTED_MESSAGE),
+  onMessageFromClient: (msg) => {
+    IF msg.action == ATTACH:
+      attach_count++
+      mock_ws.send_to_client(ProtocolMessage(
+        action: ATTACHED,
+        channel: channel_name
+      ))
+  }
+)
+install_mock(mock_ws)
+
+client = Realtime(options: ClientOptions(
+  key: "appId.keyId:keySecret",
+  autoConnect: false,
+  plugins: { vcdiff: decoder }
+))
+channel = client.channels.get(channel_name)
+channel.subscribe((msg) => received_messages.append(msg))
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.connected
+AWAIT channel.attach()
+
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-1",
+  messages: [
+    { id: "msg-1:0", action: 0, data: "base payload", encoding: null }
+  ]
+))
+
+mock_ws.send_to_client(ProtocolMessage(
+  action: PRESENCE,
+  channel: channel_name,
+  id: "presence-1",
+  presence: [
+    { action: 2, clientId: "user-1", connectionId: "conn-1", data: "presence payload" }
+  ]
+))
+
+mock_ws.send_to_client(ProtocolMessage(
+  action: ANNOTATION,
+  channel: channel_name,
+  id: "annotation-1",
+  annotations: [
+    {
+      action: 0,
+      type: "com.example.reaction",
+      name: "like",
+      clientId: "user-1",
+      serial: "ann-serial-1",
+      messageSerial: "msg-serial-1",
+      data: "annotation payload"
+    }
+  ]
+))
+
+# Delta generated from msg-1, not from anything received since
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-2",
+  messages: [
+    {
+      id: "msg-2:0",
+      action: 0,
+      data: encoder.encode("base payload", "new payload"),
+      encoding: "vcdiff",
+      extras: { delta: { from: "msg-1:0", format: "vcdiff" } }
+    }
+  ]
+))
+
+AWAIT received_messages CONTAINS message WHERE message.id == "msg-2:0"
+```
+
+### Assertions
+```pseudo
+delta_message = FIND received_messages WHERE id == "msg-2:0"
+ASSERT delta_message.data == "new payload"
+
+# No RTL18 recovery was triggered
+ASSERT attach_count == 1
+CLOSE_CLIENT(client)
+```
+
+---
+
+## RTL19d - META message does not affect the base payload
+
+**Test ID**: `realtime/unit/RTL19d/meta-not-base-1`
+
+**Spec requirement:** The stored base payload, and the `id` stored with it, must only be updated when processing a `Message` that was received in a `ProtocolMessage` with an `action` of `MESSAGE`, and whose own `action` is not `META`. Processing anything else received on the channel must leave both unchanged.
+
+Tests that a delta still decodes against the preceding message when a `META`
+message (such as an inband occupancy event) is received in between.
+
+### Setup
+```pseudo
+channel_name = "test-RTL19d-action-${random_id()}"
+encoder = MockVCDiffEncoder()
+decoder = MockVCDiffDecoder()
+
+received_messages = []
+attach_count = 0
+
+mock_ws = MockWebSocket(
+  onConnectionAttempt: (conn) => conn.respond_with_success(CONNECTED_MESSAGE),
+  onMessageFromClient: (msg) => {
+    IF msg.action == ATTACH:
+      attach_count++
+      mock_ws.send_to_client(ProtocolMessage(
+        action: ATTACHED,
+        channel: channel_name
+      ))
+  }
+)
+install_mock(mock_ws)
+
+client = Realtime(options: ClientOptions(
+  key: "appId.keyId:keySecret",
+  autoConnect: false,
+  plugins: { vcdiff: decoder }
+))
+channel = client.channels.get(channel_name)
+channel.subscribe((msg) => received_messages.append(msg))
+```
+
+### Test Steps
+```pseudo
+client.connect()
+AWAIT_STATE client.connection.state == ConnectionState.connected
+AWAIT channel.attach()
+
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-1",
+  messages: [
+    { id: "msg-1:0", action: 0, data: "base payload", encoding: null }
+  ]
+))
+
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "meta-1",
+  messages: [
+    { id: "meta-1:0", action: 3, name: "[meta]occupancy", data: "meta payload", encoding: null }
+  ]
+))
+
+# Delta generated from msg-1, not from anything received since
+mock_ws.send_to_client(ProtocolMessage(
+  action: MESSAGE,
+  channel: channel_name,
+  id: "msg-2",
+  messages: [
+    {
+      id: "msg-2:0",
+      action: 0,
+      data: encoder.encode("base payload", "new payload"),
+      encoding: "vcdiff",
+      extras: { delta: { from: "msg-1:0", format: "vcdiff" } }
+    }
+  ]
+))
+
+AWAIT received_messages CONTAINS message WHERE message.id == "msg-2:0"
+```
+
+### Assertions
+```pseudo
+delta_message = FIND received_messages WHERE id == "msg-2:0"
+ASSERT delta_message.data == "new payload"
+
+# No RTL18 recovery was triggered
+ASSERT attach_count == 1
+CLOSE_CLIENT(client)
+```
+
+---
+
 ## RTL20 - Delta with mismatched base message ID triggers recovery
 
 **Test ID**: `realtime/unit/RTL20/mismatched-id-triggers-recovery-0`
 
-**Spec requirement:** The `id` of the last received message on each channel must be stored along with the base payload. When processing a delta message, the stored last message `id` must be compared against the delta reference `id` in `Message.extras.delta.from`. If the delta reference `id` does not equal the stored `id`, the message decoding must fail and the recovery procedure from RTL18 must be executed.
+**Spec requirement:** The `id` of the message that the stored base payload was derived from must be stored along with the base payload. When processing a delta message, the stored last message `id` must be compared against the delta reference `id` in `Message.extras.delta.from`. If the delta reference `id` does not equal the stored `id`, the message decoding must fail and the recovery procedure from RTL18 must be executed.
 
 Tests that when a delta message references a message ID that doesn't match the
 stored last message ID, the client initiates decode failure recovery.
@@ -640,7 +848,7 @@ CLOSE_CLIENT(client)
 
 **Test ID**: `realtime/unit/RTL20/last-id-updated-on-decode-1`
 
-**Spec requirement:** The `id` of the last received message on each channel must be stored along with the base payload.
+**Spec requirement:** The `id` of the message that the stored base payload was derived from must be stored along with the base payload.
 
 Tests that the stored last message ID is updated to the ID of the last message
 in a ProtocolMessage after successful decoding, and is used correctly for the
