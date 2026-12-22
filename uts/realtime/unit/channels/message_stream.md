@@ -1,6 +1,6 @@
 # MessageStream Tests
 
-Spec points: `RTL34`, `RTL34b`, `RTL34c`, `RTL34d`, `RTL34e`, `RTL34f`, `RTL35`, `RTL35a`, `RTL35b`, `RTL35c`, `RTL35d`, `RTL35e`, `TM2s6`, `RTMS3`–`RTMS18`
+Spec points: `RTL34`, `RTL34b`, `RTL34c`, `RTL34d`, `RTL34e`, `RTL34f`, `RTL35`, `RTL35a`, `RTL35b`, `RTL35c`, `RTL35d`, `RTL35e`, `RTL35e1`, `RTL35e2`, `TM2s6`, `RTMS3`–`RTMS18`
 
 ## Test Type
 Unit test with mocked WebSocket
@@ -278,7 +278,9 @@ ASSERT wire(1)["action"] == 1
 ASSERT sequence_of(1) == 6
 ASSERT wire(1)["name"] == "ai"
 ASSERT wire(1)["data"] == "The cat sat"
-ASSERT wire(1)["extras"] == { "headers": { "step": "1" } }
+# No write changed the extras, so the repair leaves them out (RTMS13b4)
+ASSERT "extras" NOT IN wire(1)
+ASSERT stream.message.extras == { "headers": { "step": "1" } }
 CLOSE_CLIENT(client)
 ```
 
@@ -412,7 +414,7 @@ CLOSE_CLIENT(client)
 | RTMS12g | The repair starts once no write is pending |
 | RTMS13b2 | The attempt carries the held writes, which are not sent |
 | RTMS13b3 | The attempt is numbered one more than _storedSequence_ |
-| RTMS13b4 | The attempt is a `MESSAGE_UPDATE` with the `name`, `data` and `extras` of the _content_, and the operation of the latest write in its `version` |
+| RTMS13b4 | The attempt is a `MESSAGE_UPDATE` with the `name` and `data` of the _content_, its `extras` since a write set them, and the operation of the latest write in its `version` |
 | RTMS13d | After the attempt succeeds, later writes are numbered on from it |
 
 Tests the repair after the second of three appends fails: the third is refused with a 40901 reporting stored sequence 1, an append made while the third is in flight is held, and the repair carries every write. The held append has an operation, which the repair sends as _lastOperation_ (RTMS4k), rather than the operation of the write that failed.
@@ -460,6 +462,107 @@ ASSERT sequence_of(4) == 3
 closing = stream.close()
 ack(writes()[4])
 AWAIT closing
+CLOSE_CLIENT(client)
+```
+
+---
+
+## RTL35e2, RTMS4p, RTMS13b4 — a repair sends the extras only if a write changed them
+
+**Test ID**: `realtime/unit/RTMS13b4/repair-extras-only-if-changed-1`
+
+| Spec | Requirement |
+|------|-------------|
+| RTL35e2 | The _content_ of an adopted stream leaves out `extras.userClaim` and `extras.privileged`, and the supplied `Message` is unchanged |
+| RTMS7d, RTMS8b | An append or update that has `extras` sets _extrasChanged_ |
+| RTMS9g | A header operation sets _extrasChanged_. `userClaim` and `privileged` operations are ignored |
+| RTMS13b4 | An attempt has the `extras` of the _content_ if _extrasChanged_ is `true`, and no `extras` otherwise |
+
+Tests that a repair never sends back the `userClaim` and `privileged` of the adopted message, which Ably can refuse, and leaves the `extras` out if no write has changed them, so that Ably keeps the stored ones.
+
+### Test Cases
+
+| ID | Write | `extras` of the repair and, afterwards, of `stream.message` |
+|----|-------|-------------------------------------------------------------|
+| 1 | `append(Message(data: " sat"))` | repair: absent; `message`: `{ "headers": { "step": "1" } }` |
+| 2 | `append(Message(data: " sat", extras: { "headers": { "step": "2" } }))` | both: `{ "headers": { "step": "2" } }` |
+| 3 | `update(Message(extras: { "headers": { "step": "2" } }))` | both: `{ "headers": { "step": "2" } }` |
+| 4 | `patch(Message(patches: MessagePatches(extras: { "headers": [MessagePatchHeaderOperation(op: "set", key: "status", value: "done")] })))` | both: `{ "headers": { "step": "1", "status": "done" } }` |
+| 5 | `patch(Message(patches: MessagePatches(extras: { "userClaim": MessagePatchUserClaimOperation(op: "set", value: "other") })))` | repair: absent; `message`: `{ "headers": { "step": "1" } }` |
+| 6 | `delete()` | repair: absent; `message`: `{ "headers": { "step": "1" } }` |
+
+### Test Steps and Assertions
+```pseudo
+FOR EACH test_case IN test_cases:
+  { client, channel, writes, wire, ack, nack, await_writes } = AWAIT setup_stream_channel()
+  adopted = Message(
+    serial: MESSAGE_SERIAL,
+    name: "ai",
+    data: "The cat",
+    extras: { "headers": { "step": "1" }, "userClaim": "moderator", "privileged": { "skipRule": "*" } }
+  )
+  stream = channel.adoptMessageStream(adopted)
+  ASSERT stream.message.extras == { "headers": { "step": "1" } }
+  ASSERT adopted.extras == { "headers": { "step": "1" }, "userClaim": "moderator", "privileged": { "skipRule": "*" } }
+
+  test_case.write(stream)
+  closing = stream.close()
+  await_writes(1)
+  nack(writes()[0], RATE_LIMITED)
+  await_writes(2)
+
+  ASSERT wire(1)["action"] == (2 IF test_case.id == 6 ELSE 1)
+  IF test_case.repair_extras IS absent:
+    ASSERT "extras" NOT IN wire(1)
+  ELSE:
+    ASSERT wire(1)["extras"] == test_case.repair_extras
+
+  ack(writes()[1])
+  AWAIT closing
+  ASSERT stream.message.extras == test_case.message_extras
+  CLOSE_CLIENT(client)
+```
+
+---
+
+## RTL35e2 — extras that hold only userClaim and privileged are absent from the content
+
+**Test ID**: `realtime/unit/RTL35e2/adopt-extras-left-absent-0`
+
+**Spec requirement:** RTL35e2 — If leaving out `userClaim` and `privileged` leaves the `extras` with no members, the `extras` of the _content_ are absent.
+
+### Test Steps and Assertions
+```pseudo
+{ client, channel } = AWAIT setup_stream_channel()
+
+stream = channel.adoptMessageStream(Message(
+  serial: MESSAGE_SERIAL, data: "The", extras: { "userClaim": "moderator", "privileged": { "skipRule": "*" } }
+))
+ASSERT stream.message.extras IS null
+CLOSE_CLIENT(client)
+```
+
+---
+
+## RTMS13b4 — a repair by a stream from newMessageStream leaves out extras that no write has changed
+
+**Test ID**: `realtime/unit/RTMS13b4/new-stream-extras-omitted-2`
+
+**Spec requirement:** RTMS13b4 — An attempt has no `extras` if _extrasChanged_ is `false`.
+
+### Test Steps and Assertions
+```pseudo
+{ client, channel, writes, wire, nack, await_writes } = AWAIT setup_stream_channel()
+stream = AWAIT channel.newMessageStream(Message(name: "ai", data: "The", extras: { "headers": { "step": "1" } }))
+
+stream.append(Message(data: " cat"))
+await_writes(1)
+nack(writes()[0], RATE_LIMITED)
+await_writes(2)
+
+ASSERT wire(1)["data"] == "The cat"
+ASSERT "extras" NOT IN wire(1)
+ASSERT stream.message.extras == { "headers": { "step": "1" } }
 CLOSE_CLIENT(client)
 ```
 
@@ -1443,7 +1546,7 @@ CLOSE_CLIENT(client)
 |------|-------------|
 | RTMS10b | A delete sets _deleted_, and keeps the _content_ |
 | RTMS6b2 | Once _deleted_, a write fails with `code` 40036 |
-| RTMS13b4 | Once _deleted_, a repair attempt is a `MESSAGE_DELETE` with the full _content_ |
+| RTMS13b4 | Once _deleted_, a repair attempt is a `MESSAGE_DELETE` with the _content_ |
 
 ### Test Steps and Assertions
 ```pseudo
@@ -1763,13 +1866,13 @@ FOR EACH test_case IN test_cases:
 
 ---
 
-## RTL35e, RTMS7c, RTMS8b — null data does not reach the content, so a repair does not send it as JSON null
+## RTL35e1, RTMS7c, RTMS8b — null data does not reach the content, so a repair does not send it as JSON null
 
 **Test ID**: `realtime/unit/RTMS13c/null-data-left-absent-0`
 
 | Spec | Requirement |
 |------|-------------|
-| RTL35e | A `data` of null is absent from the _content_ |
+| RTL35e1 | A `data` of null is absent from the _content_ |
 | RTMS7c | An append whose `data` is null leaves the `data` of the _content_ unchanged |
 | RTMS8b | An update whose `data` is null leaves the `data` of the _content_ unchanged |
 | RTMS13c | Only data that a patch sets is sent as JSON text |

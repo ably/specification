@@ -28,6 +28,8 @@ mock that plays Ably's part. These tests check that Ably plays it as the stream 
 - The _content_ that the stream keeps, and so `stream.message` (RTMS3b), matches the message
   that Ably stores, for appends, updates, patches and a delete
 - A stream adopted from another stream's `message` carries on from it (RTL35)
+- A stream can repair a message whose `extras.userClaim` and `extras.privileged` its client may not
+  send (RTL35e2, RTMS13b4)
 
 ## Sandbox Setup
 
@@ -382,6 +384,91 @@ ASSERT second.message.version.sequence == 3
 ```pseudo
 AWAIT client_a.close()
 AWAIT client_b.close()
+```
+
+---
+
+## RTL35e2, RTMS13b4, RTMS13b5 — a repair does not send back the userClaim and privileged extras it adopted
+
+**Test ID**: `realtime/integration/RTL35e2/repair-adopted-server-extras-0`
+
+| Spec | Requirement |
+|------|-------------|
+| RTL35e2 | The _content_ of the stream leaves out `extras.userClaim` and `extras.privileged` |
+| RTMS13b4 | A repair has no `extras` unless a write has changed them |
+| RTMS13b5 | Ably keeps the stored `extras`, with the `userClaim` of the client that sent the repair, and without `privileged` if that client may not set it |
+
+Tests that a stream can repair a message whose `extras` its client may not send. Ably refuses a `Message` from a client that has `extras.userClaim`, with 40032, and one that has `extras.privileged` from a client without the `privileged-headers` capability, with 40160. Either would stop the stream. As in `repair-from-reported-sequence-0`, the stream adopts the message at the wrong sequence, so that Ably refuses its first write.
+
+### Test Cases
+
+| ID | Write | Expected `extras.headers` |
+|----|-------|---------------------------|
+| 1 | `append(Message(data: " cat"))` | `{ "model": "m1" }` |
+| 2 | `append(Message(data: " cat", extras: { "headers": { "model": "m2" } }))` | `{ "model": "m2" }` |
+
+### Setup
+```pseudo
+# A client whose token has a user claim for every channel
+FUNCTION connect_client_with_claim(claim, operations):
+  client = Realtime(options: ClientOptions(
+    authCallback: (params) => generate_jwt(
+      key_name: extract_key_name(api_key),
+      key_secret: extract_key_secret(api_key),
+      ttl: 3600000,
+      capability: json_stringify({ "*": operations }),
+      additional_claims: { "ably.channel.*": claim }   # added to the JWT's payload as they are
+    ),
+    endpoint: "nonprod:sandbox",
+    useBinaryProtocol: PROTOCOL == "msgpack"
+  ))
+  client.connect()
+  AWAIT_STATE client.connection.state == ConnectionState.connected
+    WITH timeout: 10 seconds
+  RETURN client
+
+operations = ["publish", "subscribe", "history", "message-update-any"]
+author = connect_client_with_claim("author", operations + ["privileged-headers"])
+editor = connect_client_with_claim("editor", operations)
+```
+
+### Test Steps and Assertions
+```pseudo
+FOR EACH test_case IN test_cases:
+  channel_name = "mutable:stream-server-extras-" + random_id()
+  channel = editor.channels.get(channel_name)
+
+  publish_result = AWAIT author.channels.get(channel_name).publish(message: Message(
+    name: "ai",
+    data: "The",
+    extras: { "headers": { "model": "m1" }, "privileged": { "skipRule": "*" } }
+  ))
+  serial = publish_result.serials[0]
+  original = stored_at_sequence(channel, serial, 0)
+  ASSERT original.extras["userClaim"] == "author"
+  ASSERT original.extras["privileged"] == { "skipRule": "*" }
+
+  stream = channel.adoptMessageStream(Message(
+    serial: serial,
+    name: original.name,
+    data: original.data,
+    extras: original.extras,
+    version: MessageVersion(sequence: 5)
+  ))
+  test_case.write(stream)
+  AWAIT stream.close()
+
+  stored = stored_at_sequence(channel, serial, 1)
+  ASSERT stored.action == MessageAction.MESSAGE_UPDATE
+  ASSERT stored.data == "The cat"
+  ASSERT stored.extras == { "headers": test_case.expected_headers, "userClaim": "editor" }
+  ASSERT stream.message.extras == { "headers": test_case.expected_headers }
+```
+
+### Cleanup
+```pseudo
+AWAIT author.close()
+AWAIT editor.close()
 ```
 
 ---
