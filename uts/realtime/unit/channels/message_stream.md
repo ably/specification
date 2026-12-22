@@ -1651,10 +1651,10 @@ CLOSE_CLIENT(client)
 |----|------|-----------|-----------------|
 | 1 | MPD3b | `MessagePatchDataOperation(op: "set", path: "/count", data: "1", encoding: "base64")` | 40000 |
 | 2 | MPD3b | `MessagePatchDataOperation(op: "set", path: "/count", data: base64_decode("AQ=="))` | 40000 |
-| 3 | MPD3f1 | `MessagePatchDataOperation(op: "set", path: "/count")` | 40013 |
-| 4 | MPD3f2 | `MessagePatchDataOperation(op: "append", path: "/text", data: 1)` | 40013 |
-| 5 | MPD3f3 | `MessagePatchDataOperation(op: "remove", path: "/count", data: "1")` | 40013 |
-| 6 | MPD3f4 | `MessagePatchDataOperation(op: "move", path: "/count", data: "/total")` | 40013 |
+| 3 | MPD3f1 | `MessagePatchDataOperation(op: "set", path: "/count")` | 40000 |
+| 4 | MPD3f2 | `MessagePatchDataOperation(op: "append", path: "/text", data: 1)` | 40000 |
+| 5 | MPD3f3 | `MessagePatchDataOperation(op: "remove", path: "/count", data: "1")` | 40000 |
+| 6 | MPD3f4 | `MessagePatchDataOperation(op: "move", path: "/count", data: "/total")` | 40000 |
 
 Row 4 is not applicable to an SDK whose `MessagePatchDataOperation` cannot hold a number in the `data` of an `append`, and row 6 to one whose `op` cannot hold an unknown value.
 

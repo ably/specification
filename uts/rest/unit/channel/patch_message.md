@@ -303,7 +303,7 @@ ASSERT captured_requests.length == 0
 | MPD3f4 | An operation whose `op` is not `set`, `append` or `remove` is refused |
 | MPD3d | A `remove` whose `data` is `null` is sent without `data` or `encoding` |
 
-Tests that each operation that does not have the form its `op` requires fails `patchMessage()` with 40013 without sending a request, and that a `remove` with `null` `data` is still sent.
+Tests that each operation that does not have the form its `op` requires fails `patchMessage()` with 40000 without sending a request, and that a `remove` with `null` `data` is still sent.
 
 ### Setup
 ```pseudo
@@ -346,7 +346,7 @@ FOR EACH test_case IN test_cases:
       test_case.operation
     ])
   )) FAILS WITH error
-  ASSERT error.code == 40013
+  ASSERT error.code == 40000
   ASSERT error.statusCode == 400
 
 ASSERT captured_requests.length == 0
