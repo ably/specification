@@ -251,7 +251,7 @@ ASSERT "encoding" NOT IN ops[2] OR ops[2]["encoding"] IS null
 
 **Test ID**: `rest/unit/MPD3b/patch-values-rejected-0`
 
-**Spec requirement:** MPD3b — If the `encoding` of an operation is neither absent nor `json`, or its `data` is binary and it has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+**Spec requirement:** MPD3b — If the `encoding` of an operation is neither absent nor `json`, or its `data` is binary and it has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40039 and `statusCode` 400.
 
 Tests that each operation that cannot be sent fails `patchMessage()` without sending a request.
 
@@ -283,7 +283,7 @@ FOR op IN [
     serial: "s1",
     patches: MessagePatches(data: [op])
   )) FAILS WITH error
-  ASSERT error.code == 40000
+  ASSERT error.code == 40039
   ASSERT error.statusCode == 400
 
 ASSERT captured_requests.length == 0
@@ -303,7 +303,7 @@ ASSERT captured_requests.length == 0
 | MPD3f4 | An operation whose `op` is not `set`, `append` or `remove` is refused |
 | MPD3d | A `remove` whose `data` is `null` is sent without `data` or `encoding` |
 
-Tests that each operation that does not have the form its `op` requires fails `patchMessage()` with 40000 without sending a request, and that a `remove` with `null` `data` is still sent.
+Tests that each operation that does not have the form its `op` requires fails `patchMessage()` with 40039 without sending a request, and that a `remove` with `null` `data` is still sent.
 
 ### Setup
 ```pseudo
@@ -346,7 +346,7 @@ FOR EACH test_case IN test_cases:
       test_case.operation
     ])
   )) FAILS WITH error
-  ASSERT error.code == 40000
+  ASSERT error.code == 40039
   ASSERT error.statusCode == 400
 
 ASSERT captured_requests.length == 0

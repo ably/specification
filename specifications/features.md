@@ -1365,11 +1365,11 @@ The core SDK provides an API for wrapper SDKs to supply Ably with analytics info
   - `(MPD2d)` `encoding` string (optional) - when sending, either absent or `json` ([MPD3b](#MPD3b)); a string `data` with the `encoding` `json` holds JSON text. On a received operation, empty unless its `data` could not be decoded ([MPD4](#MPD4)).
 - `(MPD3)` When sending a `MessagePatches` ([RSL15g](#RSL15g), [RTL32f](#RTL32f)), the SDK must encode the `data` of each `MessagePatchDataOperation` as follows, and must not mutate the user-supplied operation:
   - `(MPD3a)` A string is sent unchanged, as a string, and the `encoding` is unchanged.
-  - `(MPD3b)` The `encoding` of each operation supplied by the user is either absent or `json`. If it is neither, or the `data` of the operation is binary and the operation has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400.
+  - `(MPD3b)` The `encoding` of each operation supplied by the user is either absent or `json`. If it is neither, or the `data` of the operation is binary and the operation has a `path` or an `encoding` of `json`, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40039 and `statusCode` 400.
   - `(MPD3c)` Any other value that is not binary, including a number, boolean or `null`, is stringified as JSON, sent as a string (a MessagePack string when using MessagePack), and the `encoding` is set to `json`. Unlike [RSL4c3](#RSL4c3) and [RSL4d3](#RSL4d3), this applies to every JSON value, not only objects and arrays.
   - `(MPD3d)` A `remove` is sent without `data` or `encoding`.
   - `(MPD3e)` Binary `data` is encoded as a binary message payload is ([RSL4c1](#RSL4c1), [RSL4d1](#RSL4d1)): as MessagePack binary when using MessagePack, and when using JSON as a Base64 string with the `encoding` set to `base64`.
-  - `(MPD3f)` If an operation supplied by the user is one of the following, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40000 and `statusCode` 400:
+  - `(MPD3f)` If an operation supplied by the user is one of the following, the SDK must not send the request, and `patchMessage` must fail with an `ErrorInfo` with `code` 40039 and `statusCode` 400:
     - `(MPD3f1)` a `set` whose `data` is absent. A `set` whose `data` is `null` sets the value to JSON `null` ([MPD3c](#MPD3c)), except in an SDK that does not distinguish null `data` from absent `data`, which must treat it as absent.
     - `(MPD3f2)` an `append` whose `data` is neither a string nor binary, or that has an `encoding`.
     - `(MPD3f3)` a `remove` that has an `encoding`, or whose `data` is present and not `null`.
