@@ -5,3 +5,7 @@
 
 .idea
 .hugo_build.lock
+
+# TLA+ tools downloaded by formal/tools/fetch-tla2tools.sh, and TLC run state
+/formal/tools/.cache/
+states/
