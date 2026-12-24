@@ -239,15 +239,21 @@ client_a.connect()
 AWAIT_STATE client_a.connection.state == ConnectionState.connected
   WITH timeout: 15 seconds
 
+# The client is CONNECTED now, so the next `disconnected` event is the drop and the next
+# `connected` event is the reconnection. Register for both now, before the drop: DISCONNECTED
+# is transient (RTN15a reconnects at once), so an AWAIT_STATE on it could start too late.
+disconnected = client_a.connection.once(ConnectionEvent.disconnected)
+reconnected = client_a.connection.once(ConnectionEvent.connected)
+
 AWAIT channel_a.attach()
 AWAIT channel_a.presence.enter(data: "hello")
 
 # Phase 2 — Wait for the temporal trigger to fire (at T+3s) and for reconnect
 
 # The proxy's delay_after_ws_connect rule closes the WebSocket at T+3s
-AWAIT_STATE client_a.connection.state == ConnectionState.disconnected
+AWAIT disconnected
   WITH timeout: 10 seconds
-AWAIT_STATE client_a.connection.state == ConnectionState.connected
+AWAIT reconnected
   WITH timeout: 15 seconds
 
 # Wait for the channel to reattach (the 2nd ATTACHED will be replaced with non-resumed)

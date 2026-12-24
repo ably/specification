@@ -131,6 +131,10 @@ first_connection_key = client.connection.key
 ASSERT first_connection_id IS NOT null
 ASSERT first_connection_key IS NOT null
 
+# The client is CONNECTED now, so the next `connected` event can only come from the
+# reconnection. Register for it straight away, before anything else can await.
+reconnected = client.connection.once(ConnectionEvent.connected)
+
 # RTN23a: the idle window is the maxIdleInterval from the connectionDetails of the
 # CONNECTED received on this transport, plus realtimeRequestTimeout. Read maxIdleInterval
 # from the CONNECTED frame in the proxy log rather than assuming a value. The sandbox
@@ -147,18 +151,10 @@ ASSERT max_idle_interval > 0
 idle_window = max_idle_interval + realtime_request_timeout
 
 # Nothing reaches the client after CONNECTED, so the client drops the transport
-# idle_window later and reconnects at once (RTN15a). DISCONNECTED is transient, so wait
-# for the recorded sequence to show the whole cycle instead of using AWAIT_STATE on it.
-poll_until(
-  state_changes CONTAINS_IN_ORDER [
-    ConnectionState.connected,
-    ConnectionState.disconnected,
-    ConnectionState.connecting,
-    ConnectionState.connected
-  ],
-  interval: 500ms,
-  timeout: idle_window + 15 seconds
-)
+# idle_window later and reconnects at once (RTN15a). DISCONNECTED is transient, so don't
+# AWAIT_STATE it: wait for the reconnection, and check the recorded sequence afterwards.
+AWAIT reconnected
+  WITH timeout: idle_window + 15 seconds
 ```
 
 ### Assertions
